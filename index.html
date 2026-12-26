@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <title>Haxball Manager 4v4 - Liga & Draft</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com"></script>
+</head>
+<body>
+
+  <!-- 1. OBRAZOVKA: VÝBĚR REŽIMU / TÝMU NA ZAČÁTKU SEZÓNY -->
+  <section id="screen-select" class="screen active">
+    <div style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom:10px;">
+      <div>
+        <h1>Haxball 4v4 Manager</h1>
+        <p class="subtitle" style="margin:0;">Vyber si tým do 11kolové ligy, nebo vyzvi kamaráda v Draft módu</p>
+      </div>
+            <div style="display:flex; gap:10px;">
+        <button id="btn-open-draft" class="secondary-btn" style="font-size:15px; padding:12px 18px;">
+          ⚔️ Lokální Draft (1 PC)
+        </button>
+        <button id="btn-open-online" class="primary-btn" style="background:#5689e5; font-size:15px; padding:12px 20px;">
+          🌐 Online Multiplayer (1v1)
+        </button>
+      </div>
+    </div>
+    <div id="team-grid"></div>
+  </section>
+
+  <!-- 1B. OBRAZOVKA: MULTIPLAYER SNAKE DRAFT (1v1) -->
+  <section id="screen-draft" class="screen">
+    <div class="league-header">
+      <div>
+        <h2>⚔️ Multiplayer Snake Draft (5 kol – 4 základ + 1 lavička)</h2>
+        <span id="draft-turn-banner" style="font-size:16px; font-weight:bold; color:#ffeb3b;">Na tahu: Hráč 1 (1. volba)</span>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button id="btn-draft-back" class="secondary-btn">Zpět do menu</button>
+        <button id="btn-draft-random" class="secondary-btn">Doplnit náhodně</button>
+        <button id="btn-start-draft-match" class="primary-btn" disabled style="opacity:0.5;">Spustit duel (0/10)</button>
+      </div>
+    </div>
+
+    <div class="draft-layout">
+      <!-- Tým 1 (Levá strana) -->
+      <div class="card draft-team-col" id="draft-col-red">
+        <div class="draft-team-setup">
+          <input type="text" id="draft-p1-name" value="Tým Manažer 1" maxlength="22">
+          <input type="color" id="draft-p1-color" value="#e56e56">
+        </div>
+        <h3>Soupiska Hráč 1 (<span id="draft-p1-count">0</span>/5)</h3>
+        <div id="draft-p1-list"></div>
+      </div>
+
+      <!-- Prostřední sloupec: Pool všech hráčů z ligy -->
+      <div class="card draft-pool-col">
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <input type="text" id="draft-search" placeholder="Hledat hráče nebo tým..." style="flex:1; background:#1a1a1a; border:1px solid #444; color:#fff; padding:6px 10px; border-radius:5px;">
+          <select id="draft-sort" style="background:#1a1a1a; border:1px solid #444; color:#fff; padding:6px; border-radius:5px;">
+            <option value="overall">Řadit: Celkově</option>
+            <option value="attack">Řadit: Útok (Střelba/Přihr.)</option>
+            <option value="defense">Řadit: Obrana</option>
+            <option value="gk">Řadit: Brankář (CHY)</option>
+            <option value="decision">Řadit: Rozhodování</option>
+          </select>
+        </div>
+        <div id="draft-pool-list"></div>
+      </div>
+
+      <!-- Tým 2 (Pravá strana) -->
+      <div class="card draft-team-col" id="draft-col-blue">
+        <div class="draft-team-setup">
+          <input type="text" id="draft-p2-name" value="Tým Manažer 2" maxlength="22">
+          <input type="color" id="draft-p2-color" value="#5689e5">
+        </div>
+        <h3>Soupiska Hráč 2 (<span id="draft-p2-count">0</span>/5)</h3>
+        <div id="draft-p2-list"></div>
+      </div>
+    </div>
+  </section>
+  <section id="screen-online-lobby" class="screen">
+    <div class="league-header">
+      <div>
+        <h2>🌐 Online Multiplayer 1v1 (Snake Draft + Zápas)</h2>
+        <span style="color:#aaa; font-size:13px;">Propojení dvou hráčů přes internet (funguje po nahrání na web / HTTPS)</span>
+      </div>
+      <button id="btn-online-back" class="secondary-btn">Zpět do menu</button>
+    </div>
+
+    <div class="league-grid">
+      <div class="card">
+        <h3>1. Vytvořit novou místnost (Host – Hráč 1)</h3>
+        <p style="font-size:13px; color:#bbb;">Vytvoř místnost a pošli vygenerovaný kód kamarádovi.</p>
+        <button id="btn-host-create" class="primary-btn" style="background:#2e8b57;">Vytvořit místnost</button>
+        <div id="host-room-box" style="display:none; margin-top:15px; background:#1a1a1a; padding:12px; border-radius:6px; border:1px solid #383838;">
+          <div style="font-size:12px; color:#aaa;">Kód tvé místnosti (klikni pro zkopírování):</div>
+          <div id="host-room-code" style="font-size:24px; font-weight:bold; color:#ffeb3b; letter-spacing:2px; margin:6px 0; cursor:pointer;" title="Klikni pro zkopírování">---</div>
+          <div id="host-status" style="font-size:13px; color:#7aa7ff;">Čekám na připojení soupeře...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>2. Připojit se k soupeři (Hostující – Hráč 2)</h3>
+        <p style="font-size:13px; color:#bbb;">Zadej kód místnosti, který ti poslal kamarád.</p>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+          <input type="text" id="join-room-input" placeholder="Např. HM-4821" style="flex:1; background:#1a1a1a; border:1px solid #444; color:#fff; padding:10px; border-radius:6px; font-size:16px; text-transform:uppercase;">
+          <button id="btn-guest-join" class="primary-btn" style="background:#5689e5;">Připojit se</button>
+        </div>
+        <div id="guest-status" style="margin-top:12px; font-size:13px; color:#aaa;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. OBRAZOVKA: LIGOVÉ CENTRUM (TABULKA + SPRÁVA TÝMU + SKAUTING) -->
+  <section id="screen-league" class="screen">
+    <div class="league-header">
+      <div>
+        <h2 id="league-team-title">Group of Specialists (GOSU)</h2>
+        <span id="league-round-info">1. kolo z 11</span>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button id="btn-reset-season" class="secondary-btn" title="Smazat uloženou sezónu a vybrat jiný tým">Nová sezóna</button>
+        <button id="btn-play-match" class="primary-btn">Nastoupit k zápasu</button>
+      </div>
+    </div>
+
+    <div class="league-grid">
+      <div class="col-stack">
+        <div class="card">
+          <h3>Ligová tabulka <small style="color:#888; font-weight:normal;">(klikni na tým pro zobrazení kádru)</small></h3>
+          <table id="standings-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Tým</th>
+                <th>Z</th>
+                <th>V</th>
+                <th>R</th>
+                <th>P</th>
+                <th>Skóre</th>
+                <th>B</th>
+              </tr>
+            </thead>
+            <tbody id="standings-body"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h3>Kanadské bodování ligy (TOP 10)</h3>
+          <table id="scorers-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Hráč</th>
+                <th>Tým</th>
+                <th>G</th>
+                <th>A</th>
+                <th>B</th>
+              </tr>
+            </thead>
+            <tbody id="scorers-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="col-stack">
+        <div class="card">
+          <h3>Příští zápas</h3>
+          <div id="next-match-banner"></div>
+
+          <div class="hub-tabs">
+            <button id="tab-my-team" class="tab-btn active">Můj tým & Sestava</button>
+            <button id="tab-browse-teams" class="tab-btn">Ostatní týmy (Skauting)</button>
+          </div>
+
+          <div id="panel-my-team">
+            <div class="team-edit-box">
+              <div class="edit-row">
+                <label>Název: <input type="text" id="edit-team-name" maxlength="28"></label>
+                <label>Zkratka: <input type="text" id="edit-team-short" maxlength="5" style="width:65px; text-transform:uppercase;"></label>
+                <label>Barva: <input type="color" id="edit-team-color"></label>
+                <button id="btn-save-team-info" class="small-btn">Uložit</button>
+              </div>
+            </div>
+
+            <p class="hint-text">Klikni na hráče v základu pro výběr pozice a poté na náhradníka z lavičky pro výměnu (nebo klikni na ✎ pro úpravu atributů).</p>
+            <div id="prematch-lineup"></div>
+          </div>
+
+          <div id="panel-browse-teams" style="display:none;">
+            <div class="browse-header">
+              <select id="browse-team-select"></select>
+              <span id="browse-team-meta"></span>
+            </div>
+            <div id="browse-roster-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. OBRAZOVKA: ŽIVÝ ZÁPAS -->
+  <section id="screen-match" class="screen">
+    <div id="top-bar">
+      <div id="scoreboard">
+        <span id="home-team-label" style="font-weight:bold;">GOSU</span>
+        <span id="scoreRed">0</span>
+        <span>-</span>
+        <span id="scoreBlue">0</span>
+        <span id="away-team-label" style="font-weight:bold;">OIL</span>
+      </div>
+
+      <div id="match-clock">
+        <span id="half-badge">1. POLOČAS</span>
+        <span id="time-display">00:00</span> / 07:00
+      </div>
+
+      <div id="speed-controls">
+        <button class="speed-btn" data-speed="0">⏸</button>
+        <button class="speed-btn active" data-speed="1">1x</button>
+        <button class="speed-btn" data-speed="2">2x</button>
+        <button class="speed-btn" data-speed="3">3x</button>
+        <button id="btn-skip-half" title="Odsimulovat zbytek poločasu">⏭ Poločas</button>
+      </div>
+    </div>
+
+    <div id="arena">
+      <aside id="stats-panel">
+        <h3>Živé statistiky</h3>
+
+        <div class="stat-row">
+          <div class="stat-labels">
+            <span id="stat-poss-red">50%</span>
+            <span>Držení míče</span>
+            <span id="stat-poss-blue">50%</span>
+          </div>
+          <div class="stat-bar">
+            <div class="bar-red" id="bar-poss-red" style="width: 50%"></div>
+            <div class="bar-blue" id="bar-poss-blue" style="width: 50%"></div>
+          </div>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat-labels">
+            <span id="stat-shots-red">0</span>
+            <span>Střely</span>
+            <span id="stat-shots-blue">0</span>
+          </div>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat-labels">
+            <span id="stat-passes-red">0</span>
+            <span>Přihrávky</span>
+            <span id="stat-passes-blue">0</span>
+          </div>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat-labels">
+            <span id="stat-wall-red">0</span>
+            <span>Narážečky</span>
+            <span id="stat-wall-blue">0</span>
+          </div>
+        </div>
+
+        <div id="goal-log-box">
+          <h4>Zápis branek</h4>
+          <div id="goal-log-list"><small style="color:#777;">Zatím bez branek</small></div>
+        </div>
+
+        <div id="ai-coach-box">
+          <h4>Taktika soupeře</h4>
+          <div id="blue-tactic-info">1-2-1 | Vyvážená</div>
+          <small id="blue-coach-thought">Sleduje vývoj utkání...</small>
+        </div>
+      </aside>
+
+      <canvas id="pitch" width="840" height="440"></canvas>
+    </div>
+
+    <!-- Ovládání Manažera 1 (Červený) -->
+    <div id="controls">
+      <strong id="p1-controls-label" style="color:#e56e56; font-size:13px;">Manažer 1:</strong>
+      <div class="control-group">
+        <span>Formace:</span>
+        <button class="form-btn active" data-team="red" data-form="1-2-1">1-2-1</button>
+        <button class="form-btn" data-team="red" data-form="2-1-1">2-1-1</button>
+        <button class="form-btn" data-team="red" data-form="2-2">2-2 (Bez GK)</button>
+        <button class="form-btn" data-team="red" data-form="1-2-2">1-2-2</button>
+      </div>
+
+      <div class="control-group">
+        <span>Mentalita:</span>
+        <button class="tactic-btn" data-team="red" data-tactic="defensive">Beton</button>
+        <button class="tactic-btn active" data-team="red" data-tactic="balanced">Vyvážená</button>
+        <button class="tactic-btn" data-team="red" data-tactic="attacking">Útok</button>
+      </div>
+
+      <div class="control-group">
+        <span>Styl:</span>
+        <button class="style-btn active" data-team="red" data-style="tiki-taka">Kombinace</button>
+        <button class="style-btn" data-team="red" data-style="direct">Střelba</button>
+      </div>
+    </div>
+
+    <!-- Ovládání Manažera 2 (Modrý – zobrazí se jen v Multiplayer Draft módu) -->
+    <div id="controls-p2" style="display:none;">
+      <strong id="p2-controls-label" style="color:#5689e5; font-size:13px;">Manažer 2:</strong>
+      <div class="control-group">
+        <span>Formace:</span>
+        <button class="form-btn active" data-team="blue" data-form="1-2-1">1-2-1</button>
+        <button class="form-btn" data-team="blue" data-form="2-1-1">2-1-1</button>
+        <button class="form-btn" data-team="blue" data-form="2-2">2-2 (Bez GK)</button>
+        <button class="form-btn" data-team="blue" data-form="1-2-2">1-2-2</button>
+      </div>
+
+      <div class="control-group">
+        <span>Mentalita:</span>
+        <button class="tactic-btn" data-team="blue" data-tactic="defensive">Beton</button>
+        <button class="tactic-btn active" data-team="blue" data-tactic="balanced">Vyvážená</button>
+        <button class="tactic-btn" data-team="blue" data-tactic="attacking">Útok</button>
+      </div>
+
+      <div class="control-group">
+        <span>Styl:</span>
+        <button class="style-btn active" data-team="blue" data-style="tiki-taka">Kombinace</button>
+        <button class="style-btn" data-team="blue" data-style="direct">Střelba</button>
+      </div>
+    </div>
+
+    <div id="live-squad-bar"></div>
+  </section>
+
+  <!-- OVERLAY PRO STŘÍDÁNÍ A KONEC ZÁPASU -->
+  <div id="overlay">
+    <div id="overlay-box">
+      <h2 id="overlay-title">Gól!</h2>
+      <p id="overlay-text">Můžeš provést střídání před rozehrávkou.</p>
+
+      <div id="sub-panel">
+        <div class="sub-col">
+          <h4 id="sub-p1-title">Na hřišti (vyber k vystřídání)</h4>
+          <div id="sub-active-list"></div>
+        </div>
+        <div class="sub-col">
+          <h4>Lavička náhradníků (vyber náhradníka)</h4>
+          <div id="sub-bench-list"></div>
+        </div>
+      </div>
+
+      <!-- Střídání pro Manažera 2 (jen v Multiplayer Draft módu) -->
+      <div id="sub-panel-p2" style="display:none;">
+        <div class="sub-col">
+          <h4 id="sub-p2-title">Manažer 2 – Na hřišti</h4>
+          <div id="sub-active-list-p2"></div>
+        </div>
+        <div class="sub-col">
+          <h4>Manažer 2 – Lavička</h4>
+          <div id="sub-bench-list-p2"></div>
+        </div>
+      </div>
+
+      <button id="overlay-btn" class="primary-btn">Pokračovat ve hře</button>
+    </div>
+  </div>
+
+  <!-- MODÁLNÍ OKNO PRO ÚPRAVU HRÁČE VLASTNÍHO TÝMU -->
+  <div id="player-modal">
+    <div id="player-modal-box">
+      <h3 id="modal-player-title">Úprava hráče</h3>
+      <div class="modal-grid">
+        <label>Jméno hráče: <input type="text" id="mod-p-name" maxlength="22"></label>
+        <label>Role:
+          <select id="mod-p-role">
+            <option value="">Hráč</option>
+            <option value="C">Kapitán (C)</option>
+            <option value="A">Asistent (A)</option>
+          </select>
+        </label>
+        <label>Rychlost rozhodování: <input type="number" id="mod-p-dec-speed" min="40" max="99"></label>
+        <label>Přesnost rozhodování: <input type="number" id="mod-p-dec-acc" min="40" max="99"></label>
+        <label>Síla: <input type="number" id="mod-p-str" min="40" max="99"></label>
+        <label>Dochvilnost: <input type="number" id="mod-p-punc" min="40" max="99"></label>
+        <label>Přesnost střelby: <input type="number" id="mod-p-shot-acc" min="40" max="99"></label>
+        <label>Rychlost střelby: <input type="number" id="mod-p-shot-pow" min="40" max="99"></label>
+        <label>Přesnost přihrávky: <input type="number" id="mod-p-pass" min="40" max="99"></label>
+        <label>Klička: <input type="number" id="mod-p-drib" min="40" max="99"></label>
+        <label>Obrana: <input type="number" id="mod-p-def" min="40" max="99"></label>
+        <label>Poziční hra: <input type="number" id="mod-p-pos" min="40" max="99"></label>
+        <label>Chytání (GK): <input type="number" id="mod-p-gk" min="40" max="99"></label>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+        <button id="btn-cancel-player" class="secondary-btn">Zrušit</button>
+        <button id="btn-save-player" class="primary-btn">Uložit změny</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

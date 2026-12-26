@@ -1,0 +1,693 @@
+import { PITCH } from './config.js';
+import { Disc, distToSegment } from './physics.js';
+
+export class Player extends Disc {
+  constructor(x, y, team, role, homeX, homeY, playerData, teamColors) {
+    const mass = 1.7 + (playerData.stats.general.strength / 100) * 0.7;
+    super(x, y, 15, mass, teamColors.primary);
+
+    this.team = team;
+    this.side = team === 'red' ? 'left' : 'right';
+    this.role = role;
+    this.homeX = homeX;
+    this.homeY = homeY;
+
+    this.name = playerData.name;
+    this.roleTag = playerData.roleTag;
+    this.stats = playerData.stats;
+    this.teamColors = teamColors;
+    this.stamina = 100;
+
+    this.baseSpeed = 0.145 + (this.stats.defense.positioning / 100) * 0.035;
+    this.kickCooldown = 0;
+    this.decisionTimer = 0;
+    this.cachedAction = null;
+    this.isChargingKick = false;
+    this.kickFlashTimer = 0;
+
+    this.incomingPassTimer = 0;
+    this.passReactionDelay = 0;
+    this.ballControlTicks = 0;
+  }
+
+  replacePlayerData(newPlayerData, newStamina = 100) {
+    this.name = newPlayerData.name;
+    this.roleTag = newPlayerData.roleTag;
+    this.stats = newPlayerData.stats;
+    this.mass = 1.7 + (newPlayerData.stats.general.strength / 100) * 0.7;
+    this.stamina = newStamina;
+    this.baseSpeed = 0.145 + (newPlayerData.stats.defense.positioning / 100) * 0.035;
+    this.cachedAction = null;
+    this.incomingPassTimer = 0;
+    this.passReactionDelay = 0;
+    this.isChargingKick = false;
+    this.kickFlashTimer = 0;
+    this.ballControlTicks = 0;
+  }
+
+  notifyIncomingPass() {
+    const decisionStat = this.stats.general.decision;
+    this.passReactionDelay = Math.max(3, Math.round((100 - decisionStat) * 0.8));
+    this.incomingPassTimer = 95;
+  }
+
+  getAttackDir() {
+    return this.side === 'left' ? 1 : -1;
+  }
+
+  getEnemyGoalX() {
+    return this.side === 'left' ? PITCH.WIDTH - PITCH.PADDING : PITCH.PADDING;
+  }
+
+  getOwnGoalX() {
+    return this.side === 'left' ? PITCH.PADDING : PITCH.WIDTH - PITCH.PADDING;
+  }
+
+  isInsideOwnPenaltyBox() {
+    const ownGoalX = this.getOwnGoalX();
+    const centerY = PITCH.HEIGHT / 2;
+    const distFromGoalLine = Math.abs(this.x - ownGoalX);
+    const distFromGoalCenterY = Math.abs(this.y - centerY);
+
+    return distFromGoalLine <= 115 && distFromGoalCenterY <= 105;
+  }
+
+  isPathClear(x1, y1, x2, y2, opponents, clearance = 28) {
+    return opponents.every(opp => distToSegment(opp.x, opp.y, x1, y1, x2, y2) >= clearance);
+  }
+
+  getPressureLevel(ball, opponents) {
+    let pressure = 0;
+    for (const opp of opponents) {
+      const d = Math.hypot(opp.x - ball.x, opp.y - ball.y);
+      if (d < 75) pressure += (75 - d) / 75;
+    }
+    return pressure;
+  }
+
+  calculateWallBouncePass(ball, targetX, targetY, opponents) {
+    const topWall = PITCH.PADDING + ball.radius;
+    const bottomWall = PITCH.HEIGHT - PITCH.PADDING - ball.radius;
+    const candidates = [];
+
+    // 1. Horní mantinel
+    const mirrorTopY = topWall - (targetY - topWall);
+    const denomTop = mirrorTopY - ball.y;
+    if (Math.abs(denomTop) > 1) {
+      const tTop = (topWall - ball.y) / denomTop;
+      if (tTop > 0.08 && tTop < 0.92) {
+        const bounceX = ball.x + tTop * (targetX - ball.x);
+        if (bounceX > PITCH.PADDING + 25 && bounceX < PITCH.WIDTH - PITCH.PADDING - 25) {
+          if (this.isPathClear(ball.x, ball.y, bounceX, topWall, opponents, 22) &&
+              this.isPathClear(bounceX, topWall, targetX, targetY, opponents, 22)) {
+            const totalDist = Math.hypot(bounceX - ball.x, topWall - ball.y) +
+                              Math.hypot(targetX - bounceX, targetY - topWall);
+            candidates.push({ aimX: bounceX, aimY: topWall, bounceX, bounceY: topWall, totalDist });
+          }
+        }
+      }
+    }
+
+    // 2. Dolní mantinel
+    const mirrorBottomY = bottomWall + (bottomWall - targetY);
+    const denomBottom = mirrorBottomY - ball.y;
+    if (Math.abs(denomBottom) > 1) {
+      const tBottom = (bottomWall - ball.y) / denomBottom;
+      if (tBottom > 0.08 && tBottom < 0.92) {
+        const bounceX = ball.x + tBottom * (targetX - ball.x);
+        if (bounceX > PITCH.PADDING + 25 && bounceX < PITCH.WIDTH - PITCH.PADDING - 25) {
+          if (this.isPathClear(ball.x, ball.y, bounceX, bottomWall, opponents, 22) &&
+              this.isPathClear(bounceX, bottomWall, targetX, targetY, opponents, 22)) {
+            const totalDist = Math.hypot(bounceX - ball.x, bottomWall - ball.y) +
+                              Math.hypot(targetX - bounceX, targetY - bottomWall);
+            candidates.push({ aimX: bounceX, aimY: bottomWall, bounceX, bounceY: bottomWall, totalDist });
+          }
+        }
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.totalDist - b.totalDist);
+    return candidates[0];
+  }
+
+  isDirectionTowardsOwnGoal(ball, nx, ny) {
+    const ownGoalX = this.getOwnGoalX();
+    const dir = this.getAttackDir();
+
+    if (nx * dir < -0.15) {
+      const t = (ownGoalX - ball.x) / nx;
+      if (t > 0 && t < 350) {
+        const hitY = ball.y + ny * t;
+        const centerY = PITCH.HEIGHT / 2;
+        const safeMargin = PITCH.GOAL_HEIGHT / 2 + 45;
+        if (Math.abs(hitY - centerY) < safeMargin) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  decideKickoffAction(ball, teammates) {
+    const dir = this.getAttackDir();
+    const backMates = teammates
+      .filter(m => m !== this && (m.x - ball.x) * dir < -20)
+      .sort((a, b) => (b.role === 'GK' ? -1 : 1) - (a.role === 'GK' ? -1 : 1));
+
+    const targetMate = backMates[0] || teammates.find(m => m !== this);
+    const targetX = targetMate ? targetMate.x : ball.x - 120 * dir;
+    const targetY = targetMate ? targetMate.y : PITCH.HEIGHT / 2;
+
+    return {
+      type: 'pass',
+      x: targetX,
+      y: targetY,
+      targetMate,
+      force: 6.4,
+      shouldKick: true
+    };
+  }
+
+  decideAction(ball, teammates, opponents, playStyle, isKickoff) {
+    if (isKickoff) {
+      return this.decideKickoffAction(ball, teammates);
+    }
+
+    const { general, attack } = this.stats;
+    const enemyGoalX = this.getEnemyGoalX();
+    const enemyGoalY = PITCH.HEIGHT / 2;
+    const distToGoal = Math.hypot(enemyGoalX - ball.x, enemyGoalY - ball.y);
+    const dir = this.getAttackDir();
+    const pressure = this.getPressureLevel(ball, opponents);
+
+    if (this.role === 'GK') {
+      const safeCornerY = ball.y < PITCH.HEIGHT / 2 ? PITCH.PADDING + 30 : PITCH.HEIGHT - PITCH.PADDING - 30;
+      const clearTargetX = ball.x + 260 * dir;
+      return {
+        type: 'clear',
+        x: clearTargetX,
+        y: safeCornerY,
+        force: 8.2,
+        shouldKick: true
+      };
+    }
+
+    const controlRatio = Math.min(1, this.ballControlTicks / 90);
+    const chargeBonus = controlRatio * 2.6;
+
+    const shootPower = 7.2 + (attack.shootingPower / 100) * 2.2 + chargeBonus;
+    const passSkillBonus = ((attack.passingAccuracy + general.decision) / 2 - 75) * 0.8;
+
+    let shootScore = 0;
+    const clearShot = this.isPathClear(ball.x, ball.y, enemyGoalX, enemyGoalY, opponents, 24);
+    if (distToGoal < 285 && clearShot) {
+      shootScore = (285 - distToGoal) * 0.45 + 65 + controlRatio * 25;
+      if (playStyle === 'direct') shootScore += 45;
+      if (pressure > 0.7) shootScore -= 35;
+    }
+
+    let bestPass = null;
+    let bestPassScore = -999;
+    const distFromOwnGoal = Math.abs(ball.x - this.getOwnGoalX());
+
+    for (let mate of teammates) {
+      if (mate === this) continue;
+
+      const distToMate = Math.hypot(mate.x - ball.x, mate.y - ball.y);
+      if (distToMate < 45 || distToMate > 440) continue;
+
+      const mateDistToGoal = Math.hypot(enemyGoalX - mate.x, enemyGoalY - mate.y);
+      const progress = distToGoal - mateDistToGoal;
+      const minOppDist = Math.min(...opponents.map(opp => Math.hypot(opp.x - mate.x, opp.y - mate.y)));
+
+      if (mate.role === 'GK' && (distFromOwnGoal < 200 || pressure < 0.35 || minOppDist < 110)) continue;
+
+      const passError = (100 - attack.passingAccuracy) * 0.16 * (Math.random() - 0.5);
+      const leadX = mate.x + mate.vx * 8 + passError;
+      const leadY = mate.y + mate.vy * 8 + passError;
+
+      const directClear = this.isPathClear(ball.x, ball.y, leadX, leadY, opponents, 28);
+
+      // A) Vyhodnocení přímé přihrávky
+      if (directClear) {
+        const progressWeight = pressure > 0.4 ? 0.15 : 0.45;
+        const safetyBonus = (pressure > 0.4 && progress < 0 && minOppDist > 75) ? 55 : 0;
+
+        let score = progress * progressWeight + minOppDist * 0.65 + passSkillBonus + safetyBonus;
+        if (playStyle === 'tiki-taka') score += 30;
+
+        if (score > bestPassScore) {
+          bestPassScore = score;
+          bestPass = {
+            type: 'pass',
+            x: leadX,
+            y: leadY,
+            targetMate: mate,
+            force: Math.min(8.4, Math.max(5.4, distToMate * 0.025 + controlRatio * 1.1))
+          };
+        }
+      }
+
+      // B) Vyhodnocení narážečky o mantinel
+      const canTryWallPass = mate.role !== 'GK' &&
+        general.decisionAccuracy >= 68 &&
+        (playStyle === 'tiki-taka' || !directClear);
+
+      if (canTryWallPass) {
+        const wallBounce = this.calculateWallBouncePass(ball, leadX, leadY, opponents);
+        if (wallBounce && wallBounce.totalDist <= 520) {
+          const wallTacticalBonus = !directClear ? 65 : (pressure > 0.35 ? 48 : 34);
+          let wallScore = progress * 0.42 + minOppDist * 0.62 + passSkillBonus + wallTacticalBonus;
+          if (playStyle === 'tiki-taka') wallScore += 20;
+
+          if (wallScore > bestPassScore) {
+            bestPassScore = wallScore;
+            bestPass = {
+              type: 'wall-pass',
+              x: wallBounce.aimX,
+              y: wallBounce.aimY,
+              bounceX: wallBounce.bounceX,
+              bounceY: wallBounce.bounceY,
+              finalX: leadX,
+              finalY: leadY,
+              targetMate: mate,
+              force: Math.min(9.4, Math.max(6.2, wallBounce.totalDist * 0.027 + controlRatio * 1.1))
+            };
+          }
+        }
+      }
+    }
+
+    if (shootScore > bestPassScore && shootScore > 60) {
+      const accuracySpread = 48 - (attack.shootingAccuracy / 100) * 22;
+      const targetY = enemyGoalY + (Math.random() > 0.5 ? accuracySpread : -accuracySpread);
+      return { type: 'shoot', x: enemyGoalX, y: targetY, force: shootPower, shouldKick: true };
+    }
+
+    if (bestPass && bestPassScore > 30) {
+      return { ...bestPass, shouldKick: true };
+    }
+
+    const dribbleClearance = 56 - (attack.dribbling / 100) * 20;
+    const dribbleTargetX = ball.x + 72 * dir;
+    const dribbleTargetY = ball.y + (ball.y > PITCH.HEIGHT / 2 ? -24 : 24);
+    if (distFromOwnGoal > 140 && pressure < 0.65 && this.isPathClear(ball.x, ball.y, dribbleTargetX, dribbleTargetY, opponents, dribbleClearance)) {
+      return { type: 'dribble', x: dribbleTargetX, y: dribbleTargetY, force: 0, shouldKick: false };
+    }
+
+    const cornerX = this.side === 'left' ? PITCH.WIDTH - PITCH.PADDING - 35 : PITCH.PADDING + 35;
+    const topCornerY = PITCH.PADDING + 25;
+    const bottomCornerY = PITCH.HEIGHT - PITCH.PADDING - 25;
+
+    const oppNearTop = opponents.filter(o => Math.hypot(o.x - cornerX, o.y - topCornerY) < 120).length;
+    const oppNearBottom = opponents.filter(o => Math.hypot(o.x - cornerX, o.y - bottomCornerY) < 120).length;
+    const safeCornerY = oppNearTop <= oppNearBottom ? topCornerY : bottomCornerY;
+
+    return { type: 'clear', x: cornerX, y: safeCornerY, force: 7.6 + controlRatio * 1.4, shouldKick: true };
+  }
+
+  calculateOffBallPosition(ball, teammates, opponents, teamSettings, kickoffTeam = null) {
+    if (kickoffTeam) {
+      return { x: this.homeX, y: this.homeY };
+    }
+
+    const { tactic } = teamSettings;
+    const { general, defense } = this.stats;
+    const dir = this.getAttackDir();
+    const ownGoalX = this.getOwnGoalX();
+    const centerX = PITCH.WIDTH / 2;
+    const centerY = PITCH.HEIGHT / 2;
+    const playWidth = PITCH.WIDTH - PITCH.PADDING * 2;
+    const ballProgress = Math.max(0, Math.min(1, ((ball.x - ownGoalX) * dir) / playWidth));
+
+    // 1. BRANKÁŘ (SWEEPER KEEPER)
+    if (this.role === 'GK') {
+      const goalTop = centerY - PITCH.GOAL_HEIGHT / 2 + 16;
+      const goalBottom = centerY + PITCH.GOAL_HEIGHT / 2 - 16;
+
+      const gkSkillFactor = 0.85 + (defense.goalkeeping / 100) * 0.25;
+      const tacticAdvance = tactic === 'attacking' ? 28 : (tactic === 'defensive' ? -30 : 0);
+
+      let advanceDist = 14;
+      if (ballProgress > 0.78) {
+        const deepRatio = (ballProgress - 0.78) / 0.22;
+        advanceDist = (255 + deepRatio * 85) * gkSkillFactor + tacticAdvance;
+      } else if (ballProgress > 0.50) {
+        const midRatio = (ballProgress - 0.50) / 0.28;
+        advanceDist = (110 + midRatio * 145) * gkSkillFactor + tacticAdvance;
+      } else {
+        advanceDist = 14 + (ballProgress / 0.50) * 96;
+      }
+
+      advanceDist = Math.max(12, Math.min(playWidth * 0.465, advanceDist));
+      const targetGkX = ownGoalX + advanceDist * dir;
+
+      const yRatio = ballProgress > 0.55 ? 0.32 : 0.85;
+      const desiredY = centerY + (ball.y - centerY) * yRatio;
+      const clampedY = Math.max(goalTop - (ballProgress > 0.55 ? 45 : 0), Math.min(goalBottom + (ballProgress > 0.55 ? 45 : 0), desiredY));
+
+      return { x: targetGkX, y: clampedY };
+    }
+
+    const ballOnOwnHalf = ((ball.x - centerX) * dir) <= 0;
+    const gk = teammates.find(t => t.role === 'GK');
+    const hasGK = Boolean(gk);
+
+    // 2. Záskok DM do brány
+    if (hasGK && ballOnOwnHalf && !gk.isInsideOwnPenaltyBox()) {
+      const defenders = teammates.filter(t => t.role === 'DEF' || t.role === 'MID');
+      if (defenders.length > 0) {
+        const coveringDM = defenders.reduce((best, curr) => {
+          const dCurr = Math.hypot(curr.x - ownGoalX, curr.y - centerY);
+          const dBest = Math.hypot(best.x - ownGoalX, best.y - centerY);
+          return dCurr < dBest ? curr : best;
+        });
+
+        if (coveringDM === this) {
+          const goalTop = centerY - PITCH.GOAL_HEIGHT / 2 + 14;
+          const goalBottom = centerY + PITCH.GOAL_HEIGHT / 2 - 14;
+          const clampedY = Math.max(goalTop, Math.min(goalBottom, ball.y));
+          return { x: ownGoalX + 16 * dir, y: clampedY };
+        }
+      }
+    }
+
+    const ballRelY = ball.y - centerY;
+
+    const minTeamDist = Math.min(...teammates.map(t => Math.hypot(ball.x - t.x, ball.y - t.y)));
+    const minOppDist = Math.min(...opponents.map(o => Math.hypot(ball.x - o.x, ball.y - o.y)));
+    const teamHasBall = minTeamDist <= minOppDist + 15;
+
+    const tacticShift = tactic === 'attacking' ? 0.06 : (tactic === 'defensive' ? -0.06 : 0);
+
+    let targetX = this.homeX;
+    let targetY = this.homeY + ballRelY * 0.38;
+
+    const isSecondLine = (this.role === 'DEF' || this.role === 'MID');
+
+    if (isSecondLine) {
+      const noGkSafetyShift = hasGK ? 0 : -0.11;
+      let desiredProgress = 0.25;
+
+      if (teamHasBall) {
+        if (ballProgress < 0.45) {
+          desiredProgress = 0.24 + tacticShift + noGkSafetyShift;
+        } else if (ballProgress < 0.65) {
+          desiredProgress = 0.46 + tacticShift + noGkSafetyShift;
+        } else if (ballProgress < 0.82) {
+          desiredProgress = 0.60 + tacticShift + noGkSafetyShift;
+        } else {
+          desiredProgress = 0.69 + tacticShift + noGkSafetyShift;
+        }
+
+        targetY = targetY * 0.62 + centerY * 0.38;
+      } else {
+        if (ballProgress < 0.52) {
+          const angleToOwnGoal = Math.atan2(centerY - ball.y, ownGoalX - ball.x);
+          const distBallToGoal = Math.hypot(ownGoalX - ball.x, centerY - ball.y);
+
+          const blockDist = Math.min(distBallToGoal * 0.55, Math.max(55, distBallToGoal - 45));
+          targetX = ball.x + Math.cos(angleToOwnGoal) * blockDist;
+          targetY = ball.y + Math.sin(angleToOwnGoal) * blockDist;
+          targetX += tacticShift * playWidth * 0.5 * dir;
+
+          desiredProgress = Math.max(0.08, Math.min(0.75, ((targetX - ownGoalX) * dir) / playWidth));
+        } else if (ballProgress < 0.75) {
+          desiredProgress = Math.max(0.20, ballProgress - 0.18 + tacticShift + noGkSafetyShift);
+          targetY = (ball.y * 0.6 + centerY * 0.4);
+        } else {
+          desiredProgress = 0.52 + tacticShift + noGkSafetyShift;
+          targetY = targetY * 0.65 + centerY * 0.35;
+        }
+      }
+
+      // ODHAD SITUACE A HLÍDÁNÍ SOUPEŘŮ ZA ZÁDY (Obrana + Představivost)
+      const imaginationStat = general.imagination ?? general.decisionAccuracy;
+      const readSkill = ((defense.defending + imaginationStat) / 2) / 100;
+      const anticipationMargin = (readSkill - 0.72) * 0.25;
+
+      const oppProgressList = opponents
+        .map(opp => {
+          const predictedX = opp.x + opp.vx * (8 + readSkill * 10);
+          return ((predictedX - ownGoalX) * dir) / playWidth;
+        })
+        .sort((a, b) => a - b);
+
+      if (!hasGK) {
+        const deepestOpp = oppProgressList[0];
+        if (deepestOpp !== undefined) {
+          desiredProgress = Math.min(desiredProgress, deepestOpp - anticipationMargin);
+        }
+      } else {
+        const secondDeepestOpp = oppProgressList[1];
+        if (secondDeepestOpp !== undefined) {
+          desiredProgress = Math.min(desiredProgress, secondDeepestOpp - anticipationMargin);
+        }
+      }
+
+      desiredProgress = Math.max(0.06, Math.min(0.75, desiredProgress));
+      targetX = ownGoalX + desiredProgress * playWidth * dir;
+
+      if (!hasGK && !teamHasBall) {
+        const deepestOppObj = opponents.reduce((best, curr) => {
+          const pCurr = (curr.x - ownGoalX) * dir;
+          const pBest = (best.x - ownGoalX) * dir;
+          return pCurr < pBest ? curr : best;
+        });
+        if (deepestOppObj) {
+          const yWeight = 0.25 + readSkill * 0.30;
+          targetY = targetY * (1 - yWeight) + deepestOppObj.y * yWeight;
+        }
+      }
+    } else {
+      // Útočník (FWD)
+      if (!teamHasBall && ballProgress < 0.45) {
+        targetX = ownGoalX + (0.42 + tacticShift) * playWidth * dir;
+        targetY = ball.y * 0.4 + centerY * 0.6;
+      } else {
+        const baseProgress = Math.max(0.35, Math.min(0.88, ballProgress + (teamHasBall ? 0.12 : -0.05) + tacticShift));
+        targetX = ownGoalX + baseProgress * playWidth * dir;
+
+        if (teamHasBall && Math.abs(ballRelY) > 65) {
+          targetY = centerY - Math.sign(ballRelY) * 55;
+        }
+      }
+    }
+
+    if (teamHasBall) {
+      const posShift = 35 + (defense.positioning / 100) * 20;
+      for (const opp of opponents) {
+        if (Math.hypot(opp.x - targetX, opp.y - targetY) < 58) {
+          targetY += (targetY < centerY) ? posShift : -posShift;
+        }
+      }
+    }
+
+    for (const mate of teammates) {
+      if (mate === this || mate.role === 'GK') continue;
+      const distMate = Math.hypot(mate.x - targetX, mate.y - targetY);
+      if (distMate < 55) {
+        targetY += (targetY <= mate.y) ? -32 : 32;
+      }
+    }
+
+    targetX = Math.max(PITCH.PADDING + 25, Math.min(PITCH.WIDTH - PITCH.PADDING - 25, targetX));
+    targetY = Math.max(PITCH.PADDING + 25, Math.min(PITCH.HEIGHT - PITCH.PADDING - 25, targetY));
+
+    return { x: targetX, y: targetY };
+  }
+
+  think(ball, teammates, opponents, teamSettings, kickoffTeam = null, isDesignatedKicker = false) {
+    if (this.kickCooldown > 0) this.kickCooldown--;
+    if (this.decisionTimer > 0) this.decisionTimer--;
+    if (this.passReactionDelay > 0) this.passReactionDelay--;
+    if (this.incomingPassTimer > 0) this.incomingPassTimer--;
+    if (this.kickFlashTimer > 0) this.kickFlashTimer--;
+
+    this.isChargingKick = this.kickFlashTimer > 0;
+    let kickResult = null;
+
+    const { general, defense } = this.stats;
+    const dir = this.getAttackDir();
+    const ownGoalX = this.getOwnGoalX();
+
+    const distToBall = Math.hypot(ball.x - this.x, ball.y - this.y);
+
+    if (!kickoffTeam && distToBall <= this.radius + ball.radius + 14) {
+      this.ballControlTicks = Math.min(90, this.ballControlTicks + 1);
+    } else {
+      this.ballControlTicks = Math.max(0, this.ballControlTicks - 3);
+    }
+
+    const speedMag = Math.hypot(this.vx, this.vy);
+    if (speedMag > 0.25 && this.role !== 'GK' && !kickoffTeam) {
+      this.stamina = Math.max(35, this.stamina - 0.0012);
+    }
+
+    const { tactic, playStyle } = teamSettings;
+    const offBallPos = this.calculateOffBallPosition(ball, teammates, opponents, teamSettings, kickoffTeam);
+    let targetX = offBallPos.x;
+    let targetY = offBallPos.y;
+
+    const defBonus = (defense.defending - 75) * 0.8;
+    let chaseRadius = 140 + defBonus;
+    if (tactic === 'defensive') chaseRadius -= 20;
+    else if (tactic === 'attacking') chaseRadius += 30;
+    if (this.role === 'GK') chaseRadius = 125 + (defense.goalkeeping / 100) * 45;
+
+    const homeDistToBall = Math.hypot(ball.x - targetX, ball.y - targetY);
+    const isClosest = teammates.every(t => t === this || Math.hypot(ball.x - t.x, ball.y - t.y) >= distToBall);
+
+    const reactingToPass = (this.incomingPassTimer > 0 && this.passReactionDelay === 0 && !kickoffTeam);
+    const shouldChase = kickoffTeam
+      ? isDesignatedKicker
+      : (reactingToPass || isClosest || (this.role === 'GK' && homeDistToBall < chaseRadius));
+
+    let speedBoost = reactingToPass ? 1.12 : 1.0;
+
+    if (shouldChase) {
+      if (!this.cachedAction || this.decisionTimer === 0 || isDesignatedKicker) {
+        this.cachedAction = this.decideAction(ball, teammates, opponents, playStyle, isDesignatedKicker);
+        this.decisionTimer = Math.max(4, Math.round(16 - (general.decisionSpeed / 100) * 11));
+      }
+
+      const action = this.cachedAction;
+      const interceptX = ball.x + ball.vx * 10;
+      const interceptY = ball.y + ball.vy * 10;
+      const angleToTarget = Math.atan2(action.y - interceptY, action.x - interceptX);
+
+      if (action.shouldKick) {
+        targetX = interceptX - Math.cos(angleToTarget) * 21;
+        targetY = interceptY - Math.sin(angleToTarget) * 21;
+
+        const playerAheadOfBall = (this.x - ball.x) * dir > 5;
+        const nearOwnGoalLine = Math.abs(ball.x - ownGoalX) < 130;
+        if (playerAheadOfBall && nearOwnGoalLine && Math.abs(this.y - ball.y) < 32) {
+          targetX = ball.x - 18 * dir;
+          targetY = ball.y + (this.y < ball.y ? -38 : 38);
+        }
+
+        const hitDx = ball.x - this.x;
+        const hitDy = ball.y - this.y;
+        const hitDist = Math.hypot(hitDx, hitDy);
+
+        const nx = hitDx / hitDist;
+        const ny = hitDy / hitDist;
+        const aimAlignment = nx * Math.cos(angleToTarget) + ny * Math.sin(angleToTarget);
+
+        const dangerousOwnGoalKick = !isDesignatedKicker && this.isDirectionTowardsOwnGoal(ball, nx, ny);
+        const canKick = isDesignatedKicker ? true : (aimAlignment > 0.55 && !dangerousOwnGoalKick);
+
+        if (hitDist <= this.radius + ball.radius + 12 && this.kickCooldown === 0 && canKick) {
+          this.isChargingKick = true;
+        }
+
+        if (hitDist <= this.radius + ball.radius + 5 && this.kickCooldown === 0 && canKick) {
+          this.incomingPassTimer = 0;
+          this.kickFlashTimer = 7;
+          this.isChargingKick = true;
+          this.ballControlTicks = 0;
+
+          const currentBallSpeed = Math.hypot(ball.vx, ball.vy);
+          const momentumTransfer = currentBallSpeed > 0.8 ? 0.55 : 0.0;
+
+          const kickDirX = isDesignatedKicker ? Math.cos(angleToTarget) : nx;
+          const kickDirY = isDesignatedKicker ? Math.sin(angleToTarget) : ny;
+
+          ball.vx = ball.vx * momentumTransfer + kickDirX * action.force;
+          ball.vy = ball.vy * momentumTransfer + kickDirY * action.force;
+
+          const MAX_BALL_SPEED = 14.5;
+          const newSpeed = Math.hypot(ball.vx, ball.vy);
+          if (newSpeed > MAX_BALL_SPEED) {
+            ball.vx = (ball.vx / newSpeed) * MAX_BALL_SPEED;
+            ball.vy = (ball.vy / newSpeed) * MAX_BALL_SPEED;
+          }
+
+          this.kickCooldown = 28;
+          this.cachedAction = null;
+
+          if ((action.type === 'pass' || action.type === 'wall-pass') && action.targetMate) {
+            action.targetMate.notifyIncomingPass();
+          }
+
+          const lineEndX = ball.x + kickDirX * 140;
+          const lineEndY = ball.y + kickDirY * 140;
+          let visual = null;
+
+          if (action.type === 'pass') {
+            visual = { type: 'direct', x1: ball.x, y1: ball.y, x2: lineEndX, y2: lineEndY, timer: 20 };
+          } else if (action.type === 'wall-pass') {
+            visual = { type: 'wall', x1: ball.x, y1: ball.y, bx: action.bounceX, by: action.bounceY, x2: action.finalX, y2: action.finalY, timer: 26 };
+          }
+
+          kickResult = { actionType: action.type, visual, kickedOff: isDesignatedKicker };
+        }
+      } else {
+        targetX = interceptX - Math.cos(angleToTarget) * 12;
+        targetY = interceptY - Math.sin(angleToTarget) * 12;
+      }
+    }
+
+    if (this.role === 'GK') {
+      if (this.side === 'left' && targetX < ownGoalX + 8) targetX = ownGoalX + 8;
+      if (this.side === 'right' && targetX > ownGoalX - 8) targetX = ownGoalX - 8;
+    }
+
+    const fatigueFactor = 0.78 + (this.stamina / 100) * 0.22;
+    const gkBonus = this.role === 'GK' ? (0.9 + (defense.goalkeeping / 100) * 0.2) : 1.0;
+
+    const kickSlowdown = this.isChargingKick ? 0.68 : 1.0;
+    const currentSpeed = this.baseSpeed * kickSlowdown * fatigueFactor * gkBonus * speedBoost;
+
+    const dx = targetX - this.x;
+    const dy = targetY - this.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 4) {
+      this.vx += (dx / dist) * currentSpeed;
+      this.vy += (dy / dist) * currentSpeed;
+    }
+
+    return kickResult;
+  }
+
+  enforceKickoffRules(kickoffTeam, isDesignatedKicker) {
+    if (!kickoffTeam) return;
+
+    const centerX = PITCH.WIDTH / 2;
+    const centerY = PITCH.HEIGHT / 2;
+
+    if (isDesignatedKicker) {
+      const distFromCenter = Math.hypot(this.x - centerX, this.y - centerY);
+      const maxCircleDist = PITCH.CENTER_CIRCLE_RADIUS - this.radius;
+      if (((this.side === 'left' && this.x > centerX) || (this.side === 'right' && this.x < centerX)) && distFromCenter > maxCircleDist) {
+        const ang = Math.atan2(this.y - centerY, this.x - centerX);
+        this.x = centerX + Math.cos(ang) * maxCircleDist;
+        this.y = centerY + Math.sin(ang) * maxCircleDist;
+      }
+      return;
+    }
+
+    if (this.side === 'left' && this.x + this.radius > centerX) {
+      this.x = centerX - this.radius;
+      this.vx = 0;
+    } else if (this.side === 'right' && this.x - this.radius < centerX) {
+      this.x = centerX + this.radius;
+      this.vx = 0;
+    }
+
+    if (this.team !== kickoffTeam) {
+      const distFromCenter = Math.hypot(this.x - centerX, this.y - centerY);
+      const minOutsideCircle = PITCH.CENTER_CIRCLE_RADIUS + this.radius;
+      if (distFromCenter < minOutsideCircle && distFromCenter > 0) {
+        const ang = Math.atan2(this.y - centerY, this.x - centerX);
+        this.x = centerX + Math.cos(ang) * minOutsideCircle;
+        this.y = centerY + Math.sin(ang) * minOutsideCircle;
+        this.vx = 0;
+        this.vy = 0;
+      }
+    }
+  }
+}
