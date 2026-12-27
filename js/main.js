@@ -1370,7 +1370,10 @@ function stepSimulation() {
     aiCoach.evaluate(state, stats, applyFormation);
   }
 
-  const kickoffTeamPlayers = state.kickoffTeam ? players.filter(p => p.team === state.kickoffTeam) : [];
+  const activeKickoff = state.kickoffTeam;
+  let kickoffCompleted = false;
+
+  const kickoffTeamPlayers = activeKickoff ? players.filter(p => p.team === activeKickoff) : [];
   const designatedKicker = kickoffTeamPlayers.length > 0 ? kickoffTeamPlayers[kickoffTeamPlayers.length - 1] : null;
 
   players.forEach(p => {
@@ -1382,7 +1385,7 @@ function stepSimulation() {
       isRed ? redTeam : blueTeam,
       isRed ? blueTeam : redTeam,
       isRed ? state.redSettings : state.blueSettings,
-      state.kickoffTeam,
+      activeKickoff,
       isKicker
     );
 
@@ -1391,13 +1394,17 @@ function stepSimulation() {
       stats.recordAction(p.team, kickResult.actionType);
       renderer.setPassVisual(kickResult.visual);
       if (kickResult.kickedOff) {
-        state.kickoffTeam = null;
+        kickoffCompleted = true;
       }
     }
 
     p.update(PHYSICS.FRICTION);
-    p.enforceKickoffRules(state.kickoffTeam, isKicker);
+    p.enforceKickoffRules(activeKickoff, isKicker);
   });
+
+  if (kickoffCompleted) {
+    state.kickoffTeam = null;
+  }
 
   ball.update(PHYSICS.BALL_FRICTION);
 
@@ -1447,6 +1454,7 @@ function stepSimulation() {
     );
   }
 }
+
 
 function skipCurrentHalf() {
   if (state.matchPhase !== 'playing') return;
@@ -1512,12 +1520,14 @@ function proceedOverlayAction(broadcast = true) {
   }
 
   if (state.matchPhase === 'goal_pause') {
+    timeAccumulator = 0;
     resetPositionsKeepStamina(state.kickoffTeam);
     state.matchPhase = 'playing';
   } else if (state.matchPhase === 'halftime') {
     state.matchHalf = 2;
     state.elapsedTime = 0;
     state.redSide = 'right';
+    timeAccumulator = 0;
     document.getElementById('half-badge').innerText = '2. POLOČAS';
     resetPositionsKeepStamina('red');
     state.matchPhase = 'playing';

@@ -1,4 +1,4 @@
-export const GAME_VERSION = '1.1.2';
+export const GAME_VERSION = '1.1.3';
 export const PITCH = {
   WIDTH: 960,
   HEIGHT: 480,
@@ -19,7 +19,7 @@ export const PHYSICS = {
 };
 
 export const MATCH = {
-  HALF_DURATION: 210 // 3:30 na poločas -> celkem 7:00
+  HALF_DURATION: 300 // 5 min poločas -> celkem 5
 };
 
 export const FORMATIONS = {

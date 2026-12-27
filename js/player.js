@@ -530,6 +530,7 @@ export class Player extends Disc {
     if (this.incomingPassTimer > 0) this.incomingPassTimer--;
     if (this.kickFlashTimer > 0) this.kickFlashTimer--;
         // Během rozehrávky stojí všichni hráči kromě rozehrávače na svých pozicích
+    // PŘÍMÝ KICKOFF DOZADU NA OBRÁNCE (BEZ DRUHÉHO DOTEKU ROZEHRÁVAČE)
     if (kickoffTeam) {
       this.vx = 0;
       this.vy = 0;
@@ -540,37 +541,33 @@ export class Player extends Disc {
       }
 
       const dir = this.getAttackDir();
-      // Najde spoluhráče nejhlouběji na vlastní polovině
-      const backMates = teammates
-        .filter(m => m !== this && (m.x - ball.x) * dir < -40)
-        .sort((a, b) => ((a.x - ball.x) * dir) - ((b.x - ball.x) * dir));
+      // Vybere krajního obránce (DEF/MID), aby míč neletěl středem přes rozehrávače
+      const defenders = teammates.filter(m => m !== this && m.role !== 'GK' && (m.x - ball.x) * dir < -25);
+      const targetMate = defenders[0] || teammates.find(m => m !== this);
 
-      const targetMate = backMates[0] || teammates.find(m => m !== this);
-      const targetX = targetMate ? targetMate.x : ball.x - 160 * dir;
-      const targetY = targetMate ? targetMate.y : PITCH.HEIGHT / 2 + 40;
+      const targetX = targetMate ? targetMate.x : ball.x - 180 * dir;
+      const targetY = targetMate ? targetMate.y : PITCH.HEIGHT / 2 - 90;
 
-      // Vektor míří od středu hřiště (ball) DOZADU ke spoluhráči (target)
       const dx = targetX - ball.x;
       const dy = targetY - ball.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const kickDirX = dx / dist;
-      const kickDirY = dy / dist;
 
-      // Postaví rozehrávače 28 px od míče, aby se v tomto snímku nesrazil tělem s míčem
-      this.x = ball.x - 28 * dir;
+      this.x = ball.x - 32 * dir;
       this.y = ball.y;
 
       this.kickFlashTimer = 7;
       this.isChargingKick = true;
-      this.kickCooldown = 28;
+      // Rozehrávač má delší cooldown, aby nehrál dvakrát za sebou a nechal rozehrát obránce
+      this.kickCooldown = 75;
       this.cachedAction = null;
 
-      ball.vx = kickDirX * 4.5;
-      ball.vy = kickDirY * 4.5;
+      ball.vx = (dx / dist) * 6.8;
+      ball.vy = (dy / dist) * 6.8;
 
       if (targetMate) targetMate.notifyIncomingPass();
       return { actionType: 'pass', visual: null, kickedOff: true };
     }
+
 
 
 
