@@ -1129,14 +1129,38 @@ function resetPositionsKeepStamina(kickoffTeam = null) {
   applyFormation('red', state.redSettings.formation, true);
   applyFormation('blue', state.blueSettings.formation, true);
 
+  const centerX = PITCH.WIDTH / 2;
+  const centerY = PITCH.HEIGHT / 2;
+
+  players.forEach(p => {
+    const dir = p.side === 'left' ? 1 : -1;
+    const maxOwnX = centerX - (p.radius + 10) * dir;
+    if ((p.x - maxOwnX) * dir > 0) {
+      p.x = maxOwnX;
+    }
+
+    if (kickoffTeam && p.team !== kickoffTeam) {
+      const distFromCenter = Math.hypot(p.x - centerX, p.y - centerY);
+      const minOutside = PITCH.CENTER_CIRCLE_RADIUS + p.radius + 8;
+      if (distFromCenter < minOutside) {
+        p.x = centerX - minOutside * dir;
+      }
+    }
+  });
+
   if (kickoffTeam) {
     const teamPlayers = players.filter(p => p.team === kickoffTeam);
     const kicker = teamPlayers[teamPlayers.length - 1];
     const dir = kicker.side === 'left' ? 1 : -1;
-    kicker.x = PITCH.WIDTH / 2 + 22 * dir;
-    kicker.y = PITCH.HEIGHT / 2;
+    kicker.x = centerX - 24 * dir;
+    kicker.y = centerY;
+    kicker.vx = 0;
+    kicker.vy = 0;
   }
 }
+
+
+
 
 function updateMatchUI() {
   document.getElementById('scoreRed').innerText = state.score.red;

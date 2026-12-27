@@ -146,25 +146,27 @@ export class Player extends Disc {
     return false;
   }
 
-  decideKickoffAction(ball, teammates) {
+    decideKickoffAction(ball, teammates) {
     const dir = this.getAttackDir();
+    // Vybere spoluhráče nejhlouběji na vlastní polovině (brankáře nebo obránce)
     const backMates = teammates
-      .filter(m => m !== this && (m.x - ball.x) * dir < -20)
-      .sort((a, b) => (b.role === 'GK' ? -1 : 1) - (a.role === 'GK' ? -1 : 1));
+      .filter(m => m !== this && (m.x - ball.x) * dir < -40)
+      .sort((a, b) => ((a.x - ball.x) * dir) - ((b.x - ball.x) * dir));
 
     const targetMate = backMates[0] || teammates.find(m => m !== this);
-    const targetX = targetMate ? targetMate.x : ball.x - 120 * dir;
-    const targetY = targetMate ? targetMate.y : PITCH.HEIGHT / 2;
+    const targetX = targetMate ? targetMate.x : ball.x - 160 * dir;
+    const targetY = targetMate ? targetMate.y : PITCH.HEIGHT / 2 + 40;
 
     return {
       type: 'pass',
       x: targetX,
       y: targetY,
       targetMate,
-      force: 4.2,
+      force: 4.5,
       shouldKick: true
     };
   }
+
   isActingAsGK(ball, teammates, opponents, teamSettings) {
     if (this.role === 'GK') return true;
 
@@ -527,6 +529,50 @@ export class Player extends Disc {
     if (this.passReactionDelay > 0) this.passReactionDelay--;
     if (this.incomingPassTimer > 0) this.incomingPassTimer--;
     if (this.kickFlashTimer > 0) this.kickFlashTimer--;
+        // Během rozehrávky stojí všichni hráči kromě rozehrávače na svých pozicích
+    if (kickoffTeam) {
+      this.vx = 0;
+      this.vy = 0;
+
+      if (!isDesignatedKicker) {
+        this.isChargingKick = false;
+        return null;
+      }
+
+      const dir = this.getAttackDir();
+      // Najde spoluhráče nejhlouběji na vlastní polovině
+      const backMates = teammates
+        .filter(m => m !== this && (m.x - ball.x) * dir < -40)
+        .sort((a, b) => ((a.x - ball.x) * dir) - ((b.x - ball.x) * dir));
+
+      const targetMate = backMates[0] || teammates.find(m => m !== this);
+      const targetX = targetMate ? targetMate.x : ball.x - 160 * dir;
+      const targetY = targetMate ? targetMate.y : PITCH.HEIGHT / 2 + 40;
+
+      // Vektor míří od středu hřiště (ball) DOZADU ke spoluhráči (target)
+      const dx = targetX - ball.x;
+      const dy = targetY - ball.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const kickDirX = dx / dist;
+      const kickDirY = dy / dist;
+
+      // Postaví rozehrávače 28 px od míče, aby se v tomto snímku nesrazil tělem s míčem
+      this.x = ball.x - 28 * dir;
+      this.y = ball.y;
+
+      this.kickFlashTimer = 7;
+      this.isChargingKick = true;
+      this.kickCooldown = 28;
+      this.cachedAction = null;
+
+      ball.vx = kickDirX * 4.5;
+      ball.vy = kickDirY * 4.5;
+
+      if (targetMate) targetMate.notifyIncomingPass();
+      return { actionType: 'pass', visual: null, kickedOff: true };
+    }
+
+
 
     this.isChargingKick = this.kickFlashTimer > 0;
     let kickResult = null;
@@ -575,22 +621,27 @@ export class Player extends Disc {
       const angleToTarget = Math.atan2(action.y - interceptY, action.x - interceptX);
 
       if (action.shouldKick) {
-        targetX = interceptX - Math.cos(angleToTarget) * 21;
-        targetY = interceptY - Math.sin(angleToTarget) * 21;
+        if (isDesignatedKicker) {
+          targetX = this.x;
+          targetY = this.y;
+        } else {
+          targetX = interceptX - Math.cos(angleToTarget) * 21;
+          targetY = interceptY - Math.sin(angleToTarget) * 21;
 
-        const playerAheadOfBall = (this.x - ball.x) * dir > 5;
-        const nearOwnGoalLine = Math.abs(ball.x - ownGoalX) < 130;
-        if (playerAheadOfBall && nearOwnGoalLine && Math.abs(this.y - ball.y) < 32) {
-          targetX = ball.x - 18 * dir;
-          targetY = ball.y + (this.y < ball.y ? -38 : 38);
+          const playerAheadOfBall = (this.x - ball.x) * dir > 5;
+          const nearOwnGoalLine = Math.abs(ball.x - ownGoalX) < 130;
+          if (playerAheadOfBall && nearOwnGoalLine && Math.abs(this.y - ball.y) < 32) {
+            targetX = ball.x - 18 * dir;
+            targetY = ball.y + (this.y < ball.y ? -38 : 38);
+          }
         }
 
         const hitDx = ball.x - this.x;
         const hitDy = ball.y - this.y;
         const hitDist = Math.hypot(hitDx, hitDy);
 
-        const nx = hitDx / hitDist;
-        const ny = hitDy / hitDist;
+        const nx = hitDist > 0 ? hitDx / hitDist : dir;
+        const ny = hitDist > 0 ? hitDy / hitDist : 0;
         const aimAlignment = nx * Math.cos(angleToTarget) + ny * Math.sin(angleToTarget);
 
         const dangerousOwnGoalKick = !isDesignatedKicker && this.isDirectionTowardsOwnGoal(ball, nx, ny);
@@ -600,7 +651,7 @@ export class Player extends Disc {
           this.isChargingKick = true;
         }
 
-        if (hitDist <= this.radius + ball.radius + 5 && this.kickCooldown === 0 && canKick) {
+        if (hitDist <= this.radius + ball.radius + 6 && this.kickCooldown === 0 && canKick) {
           this.incomingPassTimer = 0;
           this.kickFlashTimer = 7;
           this.isChargingKick = true;
@@ -608,18 +659,8 @@ export class Player extends Disc {
           const kickDirX = isDesignatedKicker ? Math.cos(angleToTarget) : nx;
           const kickDirY = isDesignatedKicker ? Math.sin(angleToTarget) : ny;
 
-          const ballSpeedAlongKick = Math.max(0, ball.vx * kickDirX + ball.vy * kickDirY);
-          const momentumBonus = ballSpeedAlongKick * 0.45;
-
-          ball.vx = kickDirX * (action.force + momentumBonus);
-          ball.vy = kickDirY * (action.force + momentumBonus);
-
-          const MAX_BALL_SPEED = 14.0;
-          const newSpeed = Math.hypot(ball.vx, ball.vy);
-          if (newSpeed > MAX_BALL_SPEED) {
-            ball.vx = (ball.vx / newSpeed) * MAX_BALL_SPEED;
-            ball.vy = (ball.vy / newSpeed) * MAX_BALL_SPEED;
-          }
+          ball.vx = kickDirX * action.force;
+          ball.vy = kickDirY * action.force;
 
           this.kickCooldown = 28;
           this.cachedAction = null;
@@ -646,6 +687,7 @@ export class Player extends Disc {
       }
     }
 
+
     if (actingGK) {
       if (this.side === 'left' && targetX < ownGoalX + 8) targetX = ownGoalX + 8;
       if (this.side === 'right' && targetX > ownGoalX - 8) targetX = ownGoalX - 8;
@@ -670,22 +712,11 @@ export class Player extends Disc {
   }
 
 
-  enforceKickoffRules(kickoffTeam, isDesignatedKicker) {
+        enforceKickoffRules(kickoffTeam, isDesignatedKicker) {
     if (!kickoffTeam) return;
 
     const centerX = PITCH.WIDTH / 2;
     const centerY = PITCH.HEIGHT / 2;
-
-    if (isDesignatedKicker) {
-      const distFromCenter = Math.hypot(this.x - centerX, this.y - centerY);
-      const maxCircleDist = PITCH.CENTER_CIRCLE_RADIUS - this.radius;
-      if (((this.side === 'left' && this.x > centerX) || (this.side === 'right' && this.x < centerX)) && distFromCenter > maxCircleDist) {
-        const ang = Math.atan2(this.y - centerY, this.x - centerX);
-        this.x = centerX + Math.cos(ang) * maxCircleDist;
-        this.y = centerY + Math.sin(ang) * maxCircleDist;
-      }
-      return;
-    }
 
     if (this.side === 'left' && this.x + this.radius > centerX) {
       this.x = centerX - this.radius;
@@ -697,11 +728,10 @@ export class Player extends Disc {
 
     if (this.team !== kickoffTeam) {
       const distFromCenter = Math.hypot(this.x - centerX, this.y - centerY);
-      const minOutsideCircle = PITCH.CENTER_CIRCLE_RADIUS + this.radius;
-      if (distFromCenter < minOutsideCircle && distFromCenter > 0) {
-        const ang = Math.atan2(this.y - centerY, this.x - centerX);
-        this.x = centerX + Math.cos(ang) * minOutsideCircle;
-        this.y = centerY + Math.sin(ang) * minOutsideCircle;
+      const minOutsideCircle = PITCH.CENTER_CIRCLE_RADIUS + this.radius + 6;
+      if (distFromCenter < minOutsideCircle) {
+        const dir = this.getAttackDir();
+        this.x = centerX - minOutsideCircle * dir;
         this.vx = 0;
         this.vy = 0;
       }

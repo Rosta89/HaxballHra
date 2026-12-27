@@ -1,4 +1,4 @@
-export const GAME_VERSION = '1.1.1';
+export const GAME_VERSION = '1.1.2';
 export const PITCH = {
   WIDTH: 960,
   HEIGHT: 480,
@@ -25,20 +25,20 @@ export const MATCH = {
 export const FORMATIONS = {
   '1-2-1': [
     { role: 'GK',  rx: 0.04, ry: 0.50 },
-    { role: 'DEF', rx: 0.26, ry: 0.26 },
-    { role: 'DEF', rx: 0.26, ry: 0.74 },
-    { role: 'FWD', rx: 0.56, ry: 0.50 }
+    { role: 'DEF', rx: 0.24, ry: 0.26 },
+    { role: 'DEF', rx: 0.24, ry: 0.74 },
+    { role: 'FWD', rx: 0.45, ry: 0.50 }
   ],
   '2-1-1': [
     { role: 'GK',  rx: 0.04, ry: 0.50 },
-    { role: 'DEF', rx: 0.22, ry: 0.30 },
-    { role: 'MID', rx: 0.42, ry: 0.70 },
-    { role: 'FWD', rx: 0.62, ry: 0.45 }
+    { role: 'DEF', rx: 0.20, ry: 0.30 },
+    { role: 'MID', rx: 0.35, ry: 0.70 },
+    { role: 'FWD', rx: 0.46, ry: 0.45 }
   ],
   '2-2': [
     { role: 'DEF', rx: 0.20, ry: 0.28 },
     { role: 'DEF', rx: 0.20, ry: 0.72 },
-    { role: 'FWD', rx: 0.55, ry: 0.28 },
-    { role: 'FWD', rx: 0.55, ry: 0.72 }
+    { role: 'FWD', rx: 0.44, ry: 0.28 },
+    { role: 'FWD', rx: 0.44, ry: 0.72 }
   ]
 };
