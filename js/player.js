@@ -1,11 +1,12 @@
 import { PITCH } from './config.js';
-import { Disc, distToSegment } from './physics.js';
+import { Disc, distToSegment, getGoalposts } from './physics.js';
 
 export class Player extends Disc {
   constructor(x, y, team, role, homeX, homeY, playerData, teamColors) {
     const mass = 1.7 + (playerData.stats.general.strength / 100) * 0.7;
     super(x, y, 15, mass, teamColors.primary);
-
+    this.powerShotWindow = 0;
+    this.powerShotPlan = null;
     this.team = team;
     this.side = team === 'red' ? 'left' : 'right';
     this.role = role;
@@ -31,6 +32,8 @@ export class Player extends Disc {
 
   replacePlayerData(newPlayerData, newStamina = 100) {
     this.name = newPlayerData.name;
+    this.powerShotWindow = 0;
+    this.powerShotPlan = null;
     this.roleTag = newPlayerData.roleTag;
     this.stats = newPlayerData.stats;
     this.mass = 1.7 + (newPlayerData.stats.general.strength / 100) * 0.7;
@@ -213,15 +216,57 @@ export class Player extends Disc {
     const { playStyle } = teamSettings;
     const { general, attack } = this.stats;
     const enemyGoalX = this.getEnemyGoalX();
+    const ownGoalX = this.getOwnGoalX();
     const enemyGoalY = PITCH.HEIGHT / 2;
     const distToGoal = Math.hypot(enemyGoalX - ball.x, enemyGoalY - ball.y);
     const dir = this.getAttackDir();
+    
     const pressure = this.getPressureLevel(ball, opponents);
     const actingGK = this.isActingAsGK(ball, teammates, opponents, teamSettings);
 
+    // --- HAXBALL WALL POWERSHOT (rychlý double-kick o mantinel) ---
+    const topWallY = PITCH.PADDING + ball.radius;
+    const bottomWallY = PITCH.HEIGHT - PITCH.PADDING - ball.radius;
+    const distTopWall = ball.y - topWallY;
+    const distBottomWall = bottomWallY - ball.y;
+    const nearWallDist = Math.min(distTopWall, distBottomWall);
+   const shootPower = 4.6 + (attack.shootingPower / 100) * 1.4;
+    const passSkillBonus = ((attack.passingAccuracy + general.decision) / 2 - 75) * 0.8;
+    const clearShot = this.isPathClear(ball.x, ball.y, enemyGoalX, enemyGoalY, opponents, 24);
+    const distFromOwnGoal = Math.abs(ball.x - ownGoalX);
+
+    // Zvládnou jen technicky a rychlostně zdatní hráči (ROZ rychlost + KLI + STŘ přesnost)
+    const techSkill = (general.decisionSpeed + attack.dribbling + attack.shootingAccuracy) / 3;
+
+    if (!actingGK && nearWallDist < 44 && techSkill >= 76 && this.powerShotWindow === 0) {
+      const targetWallY = distTopWall < distBottomWall ? topWallY : bottomWallY;
+      const attemptChance = ((techSkill - 74) / 25) * 0.48;
+
+      if (Math.random() < attemptChance) {
+        const canShootGoal = distToGoal < 360 && clearShot;
+        const aimX = canShootGoal ? enemyGoalX : (ownGoalX + Math.max(220, distFromOwnGoal + 170) * dir);
+        const aimY = canShootGoal
+          ? (enemyGoalY + (Math.random() - 0.5) * (PITCH.GOAL_HEIGHT - 26))
+          : (targetWallY === topWallY ? topWallY + 28 : bottomWallY - 28);
+
+        return {
+          type: canShootGoal ? 'shoot' : 'clear',
+          isWallPowerShotSetup: true,
+          wallX: ball.x + 12 * dir,
+          wallY: targetWallY,
+          x: aimX,
+          y: aimY,
+          force: canShootGoal ? (shootPower * 1.45) : 7.6,
+          shouldKick: true
+        };
+      }
+    }
+
     if (actingGK) {
-      const safeCornerY = ball.y < PITCH.HEIGHT / 2 ? PITCH.PADDING + 30 : PITCH.HEIGHT - PITCH.PADDING - 30;
-      const clearTargetX = ball.x + 290 * dir;
+      // Brankář odkopává vždy do bližšího rohu na stejné straně hřiště (nikdy přes bránu)
+      const isTopHalf = ball.y < PITCH.HEIGHT / 2;
+      const safeCornerY = isTopHalf ? PITCH.PADDING + 24 : PITCH.HEIGHT - PITCH.PADDING - 24;
+      const clearTargetX = ownGoalX + 260 * dir;
       return {
         type: 'clear',
         x: clearTargetX,
@@ -230,12 +275,11 @@ export class Player extends Disc {
         shouldKick: true
       };
     }
+    
 
-    const shootPower = 4.6 + (attack.shootingPower / 100) * 2.4;
-    const passSkillBonus = ((attack.passingAccuracy + general.decision) / 2 - 75) * 0.8;
+  
 
     let shootScore = 0;
-    const clearShot = this.isPathClear(ball.x, ball.y, enemyGoalX, enemyGoalY, opponents, 24);
     if (distToGoal < 330 && clearShot) {
       shootScore = (330 - distToGoal) * 0.42 + 65;
       if (playStyle === 'direct') shootScore += 45;
@@ -244,7 +288,6 @@ export class Player extends Disc {
 
     let bestPass = null;
     let bestPassScore = -999;
-    const distFromOwnGoal = Math.abs(ball.x - this.getOwnGoalX());
 
     for (let mate of teammates) {
       if (mate === this) continue;
@@ -323,22 +366,26 @@ export class Player extends Disc {
       return { ...bestPass, shouldKick: true };
     }
 
-    const dribbleClearance = 56 - (attack.dribbling / 100) * 20;
-    const dribbleTargetX = ball.x + 75 * dir;
-    const dribbleTargetY = ball.y + (ball.y > PITCH.HEIGHT / 2 ? -24 : 24);
-    if (distFromOwnGoal > 140 && pressure < 0.65 && this.isPathClear(ball.x, ball.y, dribbleTargetX, dribbleTargetY, opponents, dribbleClearance)) {
+   const dribbleClearance = 52 - (attack.dribbling / 100) * 18;
+    const isTopHalf = ball.y < PITCH.HEIGHT / 2;
+    const nearSideWall = ball.y < PITCH.PADDING + 65 || ball.y > PITCH.HEIGHT - PITCH.PADDING - 65;
+
+    // Pokud je hráč u postranní čáry a nemá bezprostřední presink, podrží míč podél lajny
+    const dribbleTargetX = ball.x + 85 * dir;
+    const dribbleTargetY = nearSideWall
+      ? (isTopHalf ? PITCH.PADDING + 26 : PITCH.HEIGHT - PITCH.PADDING - 26)
+      : (ball.y + (isTopHalf ? -28 : 28));
+
+    if (pressure < 0.72 && this.isPathClear(ball.x, ball.y, dribbleTargetX, dribbleTargetY, opponents, dribbleClearance)) {
       return { type: 'dribble', x: dribbleTargetX, y: dribbleTargetY, force: 0, shouldKick: false };
     }
 
-    const cornerX = this.side === 'left' ? PITCH.WIDTH - PITCH.PADDING - 35 : PITCH.PADDING + 35;
-    const topCornerY = PITCH.PADDING + 25;
-    const bottomCornerY = PITCH.HEIGHT - PITCH.PADDING - 25;
+    // Odkop do bližšího bočního rohu (vždy na stejné straně hřiště, nikdy přes vlastní bránu!)
+    const safeCornerY = isTopHalf ? PITCH.PADDING + 22 : PITCH.HEIGHT - PITCH.PADDING - 22;
+    const safeCornerX = ownGoalX + Math.max(180, distFromOwnGoal + 130) * dir;
+    const clampedCornerX = Math.max(PITCH.PADDING + 30, Math.min(PITCH.WIDTH - PITCH.PADDING - 30, safeCornerX));
 
-    const oppNearTop = opponents.filter(o => Math.hypot(o.x - cornerX, o.y - topCornerY) < 120).length;
-    const oppNearBottom = opponents.filter(o => Math.hypot(o.x - cornerX, o.y - bottomCornerY) < 120).length;
-    const safeCornerY = oppNearTop <= oppNearBottom ? topCornerY : bottomCornerY;
-
-    return { type: 'clear', x: cornerX, y: safeCornerY, force: 5.2, shouldKick: true };
+    return { type: 'clear', x: clampedCornerX, y: safeCornerY, force: 5.3, shouldKick: true };
   }
 
   calculateOffBallPosition(ball, teammates, opponents, teamSettings, kickoffTeam = null) {
@@ -529,6 +576,10 @@ export class Player extends Disc {
     if (this.passReactionDelay > 0) this.passReactionDelay--;
     if (this.incomingPassTimer > 0) this.incomingPassTimer--;
     if (this.kickFlashTimer > 0) this.kickFlashTimer--;
+        if (this.powerShotWindow > 0) {
+      this.powerShotWindow--;
+      if (this.powerShotWindow === 0) this.powerShotPlan = null;
+    }
         // Během rozehrávky stojí všichni hráči kromě rozehrávače na svých pozicích
     // PŘÍMÝ KICKOFF DOZADU NA OBRÁNCE (BEZ DRUHÉHO DOTEKU ROZEHRÁVAČE)
     if (kickoffTeam) {
@@ -618,19 +669,16 @@ export class Player extends Disc {
       const angleToTarget = Math.atan2(action.y - interceptY, action.x - interceptX);
 
       if (action.shouldKick) {
-        if (isDesignatedKicker) {
-          targetX = this.x;
-          targetY = this.y;
-        } else {
-          targetX = interceptX - Math.cos(angleToTarget) * 21;
-          targetY = interceptY - Math.sin(angleToTarget) * 21;
+        targetX = interceptX - Math.cos(angleToTarget) * 21;
+        targetY = interceptY - Math.sin(angleToTarget) * 21;
 
-          const playerAheadOfBall = (this.x - ball.x) * dir > 5;
-          const nearOwnGoalLine = Math.abs(ball.x - ownGoalX) < 130;
-          if (playerAheadOfBall && nearOwnGoalLine && Math.abs(this.y - ball.y) < 32) {
-            targetX = ball.x - 18 * dir;
-            targetY = ball.y + (this.y < ball.y ? -38 : 38);
-          }
+        // Pokud hráč dobíhá míč směrem k vlastní bráně, širokým obloukem ho oběhne ze strany
+        const playerAheadOfBall = (this.x - ball.x) * dir > -4;
+        const onOwnHalf = (ball.x - PITCH.WIDTH / 2) * dir < 40;
+        if (playerAheadOfBall && onOwnHalf && Math.abs(this.y - ball.y) < 38) {
+          const goAroundTop = this.y <= ball.y && ball.y > PITCH.PADDING + 55;
+          targetX = ball.x - 24 * dir;
+          targetY = ball.y + (goAroundTop ? -42 : 42);
         }
 
         const hitDx = ball.x - this.x;
@@ -641,43 +689,70 @@ export class Player extends Disc {
         const ny = hitDist > 0 ? hitDy / hitDist : 0;
         const aimAlignment = nx * Math.cos(angleToTarget) + ny * Math.sin(angleToTarget);
 
-        const dangerousOwnGoalKick = !isDesignatedKicker && this.isDirectionTowardsOwnGoal(ball, nx, ny);
-        const canKick = isDesignatedKicker ? true : (aimAlignment > 0.55 && !dangerousOwnGoalKick);
+        const dangerousOwnGoalKick = this.isDirectionTowardsOwnGoal(ball, nx, ny);
+        const canKick = aimAlignment > 0.55 && !dangerousOwnGoalKick;
 
         if (hitDist <= this.radius + ball.radius + 12 && this.kickCooldown === 0 && canKick) {
           this.isChargingKick = true;
         }
 
-        if (hitDist <= this.radius + ball.radius + 6 && this.kickCooldown === 0 && canKick) {
+        // Okamžitý druhý kop (double-X) po odrazu míče od mantinelu
+        if (this.powerShotWindow > 0 && this.powerShotPlan && hitDist <= this.radius + ball.radius + 9) {
+          const plan = this.powerShotPlan;
+          this.powerShotWindow = 0;
+          this.powerShotPlan = null;
+
+          const executionSkill = (this.stats.general.decisionSpeed + this.stats.attack.dribbling) / 2;
+          const successChance = Math.max(0.25, Math.min(0.96, (executionSkill - 55) / 42));
+
+          this.kickFlashTimer = 8;
+          this.isChargingKick = true;
+          this.kickCooldown = 30;
+          this.cachedAction = null;
+
+          if (Math.random() < successChance) {
+            // Čistě trefený powershot!
+            const pDx = plan.x - ball.x;
+            const pDy = plan.y - ball.y;
+            const pDist = Math.hypot(pDx, pDy) || 1;
+            ball.vx = (pDx / pDist) * plan.force;
+            ball.vy = (pDy / pDist) * plan.force;
+            kickResult = { actionType: plan.type, visual: null, kickedOff: false };
+          } else {
+            // Špatný hráč druhý kop netrefil – míč jen slabě sklouzne mimo směr
+            ball.vx += (Math.random() - 0.5) * 1.8;
+            ball.vy += (Math.random() - 0.5) * 1.8;
+          }
+        } else if (hitDist <= this.radius + ball.radius + 6 && this.kickCooldown === 0 && canKick) {
           this.incomingPassTimer = 0;
           this.kickFlashTimer = 7;
           this.isChargingKick = true;
 
-          const kickDirX = isDesignatedKicker ? Math.cos(angleToTarget) : nx;
-          const kickDirY = isDesignatedKicker ? Math.sin(angleToTarget) : ny;
+          if (action.isWallPowerShotSetup) {
+            // První ťuknutí míče do mantinelu + krátký cooldown (9 snímků) pro rychlé druhé X
+            const wDx = action.wallX - ball.x;
+            const wDy = action.wallY - ball.y;
+            const wDist = Math.hypot(wDx, wDy) || 1;
+            ball.vx = (wDx / wDist) * 4.8;
+            ball.vy = (wDy / wDist) * 4.8;
 
-          ball.vx = kickDirX * action.force;
-          ball.vy = kickDirY * action.force;
+            this.kickCooldown = 8;
+            this.powerShotWindow = 18;
+            this.powerShotPlan = { x: action.x, y: action.y, force: action.force, type: action.type };
+            this.cachedAction = action;
+          } else {
+            ball.vx = nx * action.force;
+            ball.vy = ny * action.force;
+            this.kickCooldown = 28;
+            this.cachedAction = null;
 
-          this.kickCooldown = 28;
-          this.cachedAction = null;
-
-          if ((action.type === 'pass' || action.type === 'wall-pass') && action.targetMate) {
-            action.targetMate.notifyIncomingPass();
+            if ((action.type === 'pass' || action.type === 'wall-pass') && action.targetMate) {
+              action.targetMate.notifyIncomingPass();
+            }
+            kickResult = { actionType: action.type, visual: null, kickedOff: false };
           }
-
-          const lineEndX = ball.x + kickDirX * 140;
-          const lineEndY = ball.y + kickDirY * 140;
-          let visual = null;
-
-          if (action.type === 'pass') {
-            visual = { type: 'direct', x1: ball.x, y1: ball.y, x2: lineEndX, y2: lineEndY, timer: 20 };
-          } else if (action.type === 'wall-pass') {
-            visual = { type: 'wall', x1: ball.x, y1: ball.y, bx: action.bounceX, by: action.bounceY, x2: action.finalX, y2: action.finalY, timer: 26 };
-          }
-
-          kickResult = { actionType: action.type, visual, kickedOff: isDesignatedKicker };
         }
+
       } else {
         targetX = interceptX - Math.cos(angleToTarget) * 12;
         targetY = interceptY - Math.sin(angleToTarget) * 12;
@@ -685,9 +760,17 @@ export class Player extends Disc {
     }
 
 
-    if (actingGK) {
+     if (actingGK) {
       if (this.side === 'left' && targetX < ownGoalX + 8) targetX = ownGoalX + 8;
       if (this.side === 'right' && targetX > ownGoalX - 8) targetX = ownGoalX - 8;
+
+      // Brankář nesmí vyjet za půlící čáru, pokud se nedotkl míče jako poslední
+      const gkTouchedLast = (ball.lastTouchPlayer === this);
+      if (!gkTouchedLast) {
+        const halfLineLimit = (PITCH.WIDTH / 2) - 18 * dir;
+        if (this.side === 'left' && targetX > halfLineLimit) targetX = halfLineLimit;
+        if (this.side === 'right' && targetX < halfLineLimit) targetX = halfLineLimit;
+      }
     }
 
     const fatigueFactor = 0.78 + (this.stamina / 100) * 0.22;
@@ -696,13 +779,42 @@ export class Player extends Disc {
     const kickSlowdown = this.isChargingKick ? 0.70 : 1.0;
     const currentSpeed = this.baseSpeed * kickSlowdown * fatigueFactor * gkBonus * speedBoost;
 
-    const dx = targetX - this.x;
-    const dy = targetY - this.y;
-    const dist = Math.hypot(dx, dy);
+      let moveDx = targetX - this.x;
+    let moveDy = targetY - this.y;
+    const moveDist = Math.hypot(moveDx, moveDy);
 
-    if (dist > 4) {
-      this.vx += (dx / dist) * currentSpeed;
-      this.vy += (dy / dist) * currentSpeed;
+    if (moveDist > 4) {
+      let dirX = moveDx / moveDist;
+      let dirY = moveDy / moveDist;
+
+      // Aktivní vyhnutí se všem 4 tyčkám brány (hráč tyčku plynule oběhne)
+      const posts = getGoalposts();
+      for (const post of posts) {
+        const pdx = this.x - post.x;
+        const pdy = this.y - post.y;
+        const pDist = Math.hypot(pdx, pdy);
+        const safeRadius = this.radius + post.radius + 12;
+
+        if (pDist < safeRadius && pDist > 0) {
+          const nx = pdx / pDist;
+          const ny = pdy / pDist;
+          // Směřuje-li hráč do tyčky, odkloní vektor po tečně kolem tyče
+          const dot = dirX * nx + dirY * ny;
+          if (dot < 0.2) {
+            const tx = -ny;
+            const ty = nx;
+            const sideSign = (dirX * tx + dirY * ty) >= 0 ? 1 : -1;
+            dirX = nx * 0.45 + tx * sideSign * 0.9;
+            dirY = ny * 0.45 + ty * sideSign * 0.9;
+            const norm = Math.hypot(dirX, dirY) || 1;
+            dirX /= norm;
+            dirY /= norm;
+          }
+        }
+      }
+
+      this.vx += dirX * currentSpeed;
+      this.vy += dirY * currentSpeed;
     }
 
     return kickResult;

@@ -39,7 +39,7 @@ export function getGoalposts() {
 }
 
 // Kolize pohyblivého disku (míč nebo hráč) s pevnou tyčkou (invMass = 0)
-export function resolveStaticPostCollision(disc, post, restitution) {
+export function resolveStaticPostCollision(disc, post, restitution, isPlayer = false) {
   const dx = disc.x - post.x;
   const dy = disc.y - post.y;
   const dist = Math.hypot(dx, dy);
@@ -48,23 +48,36 @@ export function resolveStaticPostCollision(disc, post, restitution) {
   if (dist < minDist && dist > 0) {
     const nx = dx / dist;
     const ny = dy / dist;
-    const overlap = minDist - dist;
+    const overlap = minDist - dist + (isPlayer ? 0.5 : 0);
 
-    // Vysunutí mimo tyčku
     disc.x += nx * overlap;
     disc.y += ny * overlap;
 
-    // Odraz rychlosti podél normály
     const velAlongNormal = disc.vx * nx + disc.vy * ny;
     if (velAlongNormal < 0) {
       const impulse = -(1 + restitution) * velAlongNormal;
       disc.vx += impulse * nx;
       disc.vy += impulse * ny;
-      return true;
     }
+
+    // Silný tečný skluz pro hráče – zabrání zaseknutí i při trvalém držení směru do tyčky
+    if (isPlayer) {
+      const tx = -ny;
+      const ty = nx;
+      const velAlongTangent = disc.vx * tx + disc.vy * ty;
+      const slideSign = Math.abs(velAlongTangent) > 0.05
+        ? Math.sign(velAlongTangent)
+        : (disc.y < post.y ? -1 : 1);
+      disc.vx += tx * slideSign * 2.2;
+      disc.vy += ty * slideSign * 2.2;
+    }
+
+    return true;
   }
   return false;
 }
+
+
 
 // Haxball kolize dvou pohyblivých disků (hráč-míč má nízký odskok, hráč-hráč přetlačování)
 export function resolveCollision(d1, d2, restitution = PHYSICS.PLAYER_PLAYER_BOUNCE) {
@@ -111,9 +124,9 @@ export function checkBoundaries(ball, players, redSide = 'left') {
 
   // 1. Kolize míče a všech hráčů s pevnými tyčkami brány
   posts.forEach(post => {
-    resolveStaticPostCollision(ball, post, PHYSICS.POST_BOUNCE);
+    resolveStaticPostCollision(ball, post, PHYSICS.POST_BOUNCE, false);
     players.forEach(p => {
-      resolveStaticPostCollision(p, post, 0.15);
+      resolveStaticPostCollision(p, post, 0.15, true);
     });
   });
 

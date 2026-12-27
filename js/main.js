@@ -566,7 +566,7 @@ function renderLeagueHub() {
       <span style="color:${awayTeam.colors.primary}">${awayTeam.name} (${awayTeam.shortName})</span>
     `;
     playBtn.innerText = 'Nastoupit k zápasu';
-    playBtn.onclick = () => startMatch(nextMatch);
+    playBtn.onclick = () => openRoundOverview('preview', nextMatch);
   }
 
   const tbody = document.getElementById('standings-body');
@@ -824,6 +824,91 @@ function savePlayerEdits() {
   state.editingRosterIdx = null;
   saveSeason();
   renderLeagueHub();
+}
+function openRoundOverview(mode, nextMatch = null) {
+  const isPreview = mode === 'preview';
+  const titleEl = document.getElementById('round-overview-title');
+  const subEl = document.getElementById('round-overview-subtitle');
+  const listEl = document.getElementById('round-matches-list');
+  const continueBtn = document.getElementById('btn-round-continue');
+
+  listEl.innerHTML = '';
+
+  if (isPreview) {
+    const roundNum = league.currentRound + 1;
+    const roundMatches = league.schedule[league.currentRound] || [];
+
+    titleEl.innerText = `📅 Rozpis ${roundNum}. kola`;
+    subEl.innerText = 'Přehled všech utkání před výkopem';
+    continueBtn.innerText = 'Pokračovat do taktické kabiny ➔';
+
+    roundMatches.forEach(m => {
+      const home = seasonTeams.find(t => t.id === m.home);
+      const away = seasonTeams.find(t => t.id === m.away);
+      const isUser = m.home === state.userTeam.id || m.away === state.userTeam.id;
+
+      const row = document.createElement('div');
+      row.style.cssText = `
+        display:flex; justify-content:space-between; align-items:center;
+        padding:12px 16px; border-radius:8px;
+        background:${isUser ? '#243428' : '#1b1b1b'};
+        border:1px solid ${isUser ? '#2e8b57' : '#333'};
+      `;
+      row.innerHTML = `
+        <div style="flex:1; text-align:right; font-weight:bold; color:${home.colors.primary};">
+          ${home.name} (${home.shortName})
+        </div>
+        <div style="padding:0 18px; color:#aaa; font-weight:bold;">VS</div>
+        <div style="flex:1; text-align:left; font-weight:bold; color:${away.colors.primary};">
+          ${away.name} (${away.shortName})
+        </div>
+      `;
+      listEl.appendChild(row);
+    });
+
+    continueBtn.onclick = () => startMatch(nextMatch);
+  } else {
+    const data = league.lastRoundResults;
+    titleEl.innerText = `📊 Výsledky ${data.roundNumber}. kola`;
+    subEl.innerText = 'Konečné výsledky všech utkání tohoto kola';
+    continueBtn.innerText = 'Zpět do ligové tabulky ➔';
+
+    data.matches.forEach(m => {
+      const row = document.createElement('div');
+      row.style.cssText = `
+        display:flex; flex-direction:column; gap:4px;
+        padding:12px 16px; border-radius:8px;
+        background:${m.isUserMatch ? '#243428' : '#1b1b1b'};
+        border:1px solid ${m.isUserMatch ? '#2e8b57' : '#333'};
+      `;
+      const scorersHtml = m.scorers.length > 0
+        ? `<div style="text-align:center; font-size:11.5px; color:#bbb;">⚽ ${m.scorers.join(', ')}</div>`
+        : '';
+
+      row.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="flex:1; text-align:right; font-weight:bold; color:${m.homeColor};">
+            ${m.homeName} (${m.homeShort})
+          </div>
+          <div style="padding:2px 14px; margin:0 12px; background:#111; border-radius:6px; font-size:16px; font-weight:bold; color:#ffeb3b;">
+            ${m.homeGoals} : ${m.awayGoals}
+          </div>
+          <div style="flex:1; text-align:left; font-weight:bold; color:${m.awayColor};">
+            ${m.awayName} (${m.awayShort})
+          </div>
+        </div>
+        ${scorersHtml}
+      `;
+      listEl.appendChild(row);
+    });
+
+    continueBtn.onclick = () => {
+      renderLeagueHub();
+      showScreen('screen-league');
+    };
+  }
+
+  showScreen('screen-round-overview');
 }
 function startMatch(matchInfo) {
   state.mode = 'league';
@@ -1390,6 +1475,7 @@ function stepSimulation() {
     );
 
     if (kickResult) {
+      ball.lastTouchPlayer = p;
       stats.recordTouch(p, matchSeconds);
       stats.recordAction(p.team, kickResult.actionType);
       renderer.setPassVisual(kickResult.visual);
@@ -1411,6 +1497,7 @@ function stepSimulation() {
   for (let i = 0; i < players.length; i++) {
     const col = resolveCollision(players[i], ball, PHYSICS.PLAYER_BALL_BOUNCE);
     if (col.collided) {
+      ball.lastTouchPlayer = players[i];
       stats.recordTouch(players[i], matchSeconds);
     }
     for (let j = i + 1; j < players.length; j++) {
@@ -1454,6 +1541,7 @@ function stepSimulation() {
     );
   }
 }
+
 
 
 function skipCurrentHalf() {
@@ -1544,11 +1632,11 @@ function proceedOverlayAction(broadcast = true) {
       league.completeRound(homeGoals, awayGoals, stats.goalEvents, state.userTeam.id, state.opponentTeam.id);
       saveSeason();
 
-      renderLeagueHub();
-      showScreen('screen-league');
+      openRoundOverview('results');
     }
   }
 }
+
 
 function setupEventListeners() {
   document.getElementById('btn-open-online').addEventListener('click', () => {
