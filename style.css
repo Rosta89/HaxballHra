@@ -623,3 +623,19 @@ button.speed-btn.active { background: #2e8b57; border-color: #fff; }
   margin: 0 0 18px 0;
   text-align: left;
 }
+.pre-form-btn, .pre-tactic-btn, .pre-style-btn {
+  background: #333;
+  color: #ddd;
+  border: 1px solid #444;
+  padding: 6px 11px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.pre-form-btn.active, .pre-tactic-btn.active, .pre-style-btn.active {
+  background: #2e8b57;
+  color: #fff;
+  border-color: #3cb371;
+  font-weight: bold;
+}

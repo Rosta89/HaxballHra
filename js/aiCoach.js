@@ -25,17 +25,11 @@ export class AICoach {
 
     // 1. Závěrečný tlak (poslední 2 minuty zápasu)
     if (remainingTime <= 120 && diff < 0) {
-      if (diff === -1) {
-        newForm = '1-2-2'; // Powerplay bez brankáře
-        newTactic = 'attacking';
-        newStyle = 'direct';
-        thought = 'Závěrečný tlak! Odvolává brankáře a hraje powerplay 1-2-2.';
-      } else {
+
         newForm = '2-2';
         newTactic = 'attacking';
         newStyle = 'direct';
         thought = 'Snaží se rychle snížit ztrátu přímou střelbou.';
-      }
     }
     // 2. Závěrečné bránění výsledku (posledních 90 sekund při těsném vedení)
     else if (remainingTime <= 90 && diff === 1) {

@@ -59,8 +59,12 @@ let netSyncCounter = 0;
 
 const network = new NetworkManager(
   (msg) => handleNetworkMessage(msg),
-  () => {
-    openDraftMode(true);
+  (role) => {
+    if (role === 'host') {
+      openDraftMode(true);
+    } else {
+      document.getElementById('guest-status').innerText = 'Připojeno! Načítám seznam hráčů od Hosta...';
+    }
   },
   () => {
     alert('Spojení se soupeřem bylo přerušeno.');
@@ -73,7 +77,22 @@ const network = new NetworkManager(
 function handleNetworkMessage(msg) {
   const { type, payload } = msg;
 
-  if (type === 'DRAFT_PICK') {
+  if (type === 'DRAFT_POOL') {
+    state.mode = 'online_draft';
+    draftState.p1Roster = [];
+    draftState.p2Roster = [];
+    draftState.pickIndex = 0;
+    draftState.pool = payload.pool;
+
+    document.getElementById('btn-draft-random').style.display = 'none';
+    document.getElementById('draft-p1-name').disabled = true;
+    document.getElementById('draft-p1-color').disabled = true;
+    document.getElementById('draft-p2-name').disabled = false;
+    document.getElementById('draft-p2-color').disabled = false;
+
+    renderDraftScreen();
+    showScreen('screen-draft');
+  } else if (type === 'DRAFT_PICK') {
     const picked = draftState.pool.find(p => p.uid === payload.uid);
     if (picked) {
       applyDraftPickLocal(picked);
@@ -84,14 +103,20 @@ function handleNetworkMessage(msg) {
     if (payload.p2Name !== undefined) document.getElementById('draft-p2-name').value = payload.p2Name;
     if (payload.p2Color !== undefined) document.getElementById('draft-p2-color').value = payload.p2Color;
     renderDraftScreen();
-  } else if (type === 'START_ONLINE_MATCH') {
+  } else if (type === 'OPEN_ONLINE_PREMATCH') {
     startDraftMatch(false);
+  } else if (type === 'START_ONLINE_MATCH') {
+    launchMatchCommon(false);
+  } else if (type === 'REMOTE_PRE_LINEUP') {
+    state.blueActiveRosterIndices = payload.indices;
+    renderPrematchRoom();
   } else if (type === 'REMOTE_TACTIC') {
     const { settingType, value } = payload;
     state.blueSettings[settingType] = value;
-    if (settingType === 'formation') {
+    if (settingType === 'formation' && state.matchPhase === 'playing') {
       applyFormation('blue', value, false);
     }
+    syncTacticButtonsUI();
   } else if (type === 'REMOTE_SUB') {
     const { slotIdx, rosterIdx } = payload;
     performSubstitution('blue', slotIdx, rosterIdx);
@@ -122,7 +147,14 @@ function buildWorldSnapshot() {
     redSide: state.redSide,
     overlayTitle: document.getElementById('overlay-title').innerText,
     overlayText: document.getElementById('overlay-text').innerText,
-    overlayBtn: document.getElementById('overlay-btn').innerText
+    overlayBtn: document.getElementById('overlay-btn').innerText,
+    matchStats: {
+      possessionTicks: stats.possessionTicks,
+      shots: stats.shots,
+      passes: stats.passes,
+      wallPasses: stats.wallPasses,
+      goalEvents: stats.goalEvents
+    }
   };
 }
 
@@ -144,6 +176,14 @@ function applyWorldSnapshot(snap) {
       players[i].name = sp.name;
     }
   });
+
+  if (snap.matchStats) {
+    stats.possessionTicks = snap.matchStats.possessionTicks;
+    stats.shots = snap.matchStats.shots;
+    stats.passes = snap.matchStats.passes;
+    stats.wallPasses = snap.matchStats.wallPasses;
+    stats.goalEvents = snap.matchStats.goalEvents;
+  }
 
   state.score = snap.score;
   state.elapsedTime = snap.elapsedTime;
@@ -168,6 +208,7 @@ function applyWorldSnapshot(snap) {
 
   updateMatchUI();
 }
+
 
 function saveSeason() {
   if (state.mode !== 'league' || !state.userTeam || !league) return;
@@ -263,7 +304,7 @@ function openDraftMode(isOnline = false) {
   draftState.pickIndex = 0;
 
   const allPlayers = [];
-  TEAMS.forEach(t => {
+  seasonTeams.forEach(t => {
     t.roster.forEach((p, idx) => {
       const copy = JSON.parse(JSON.stringify(p));
       copy.originTeam = t.shortName;
@@ -273,6 +314,10 @@ function openDraftMode(isOnline = false) {
   });
 
   draftState.pool = allPlayers;
+
+  if (isOnline && network.role === 'host') {
+    network.send('DRAFT_POOL', { pool: allPlayers });
+  }
 
   const isGuest = isOnline && network.role === 'guest';
   document.getElementById('btn-draft-random').style.display = isGuest ? 'none' : 'inline-block';
@@ -284,6 +329,7 @@ function openDraftMode(isOnline = false) {
   renderDraftScreen();
   showScreen('screen-draft');
 }
+
 
 function getPlayerOverallScore(p, sortBy = 'overall') {
   const { general, attack, defense } = p.stats;
@@ -452,7 +498,7 @@ function startDraftMatch(broadcast = true) {
   if (draftState.pickIndex < SNAKE_ORDER.length) return;
 
   if (broadcast && state.mode === 'online_draft' && network.role === 'host') {
-    network.send('START_ONLINE_MATCH', {});
+    network.send('OPEN_ONLINE_PREMATCH', {});
   }
 
   const p1Name = document.getElementById('draft-p1-name').value.trim() || 'Manažer 1';
@@ -482,7 +528,7 @@ function startDraftMatch(broadcast = true) {
   state.activeRosterIndices = [0, 1, 2, 3];
   state.blueActiveRosterIndices = [0, 1, 2, 3];
 
-  launchMatchCommon();
+  openPrematchRoom();
 }
 function switchHubTab(tabName) {
   const isMyTeam = tabName === 'my-team';
@@ -803,12 +849,172 @@ function startMatch(matchInfo) {
     alert('Pozdní příchod na zápas!\n\n' + latePlayers.join('\n'));
   }
 
-  launchMatchCommon();
+  openPrematchRoom();
 }
 
-function launchMatchCommon() {
+let preSelectedSlotP1 = null;
+let preSelectedSlotP2 = null;
+
+function syncTacticButtonsUI() {
+  ['red', 'blue'].forEach(team => {
+    const settings = team === 'red' ? state.redSettings : state.blueSettings;
+
+    document.querySelectorAll(`.pre-form-btn[data-team="${team}"], .form-btn[data-team="${team}"]`).forEach(b => {
+      b.classList.toggle('active', b.dataset.form === settings.formation);
+    });
+    document.querySelectorAll(`.pre-tactic-btn[data-team="${team}"], .tactic-btn[data-team="${team}"]`).forEach(b => {
+      b.classList.toggle('active', b.dataset.tactic === settings.tactic);
+    });
+    document.querySelectorAll(`.pre-style-btn[data-team="${team}"], .style-btn[data-team="${team}"]`).forEach(b => {
+      b.classList.toggle('active', b.dataset.style === settings.playStyle);
+    });
+  });
+}
+
+function openPrematchRoom() {
+  preSelectedSlotP1 = null;
+  preSelectedSlotP2 = null;
+
   const isLocalDraft = state.mode === 'draft';
   const isOnlineDraft = state.mode === 'online_draft';
+  const isGuest = isOnlineDraft && network.role === 'guest';
+
+  document.getElementById('prematch-teams-banner').innerHTML = `
+    <span style="color:${state.userTeam.colors.primary}">${state.userTeam.name} (${state.userTeam.shortName})</span>
+    &nbsp;vs&nbsp;
+    <span style="color:${state.opponentTeam.colors.primary}">${state.opponentTeam.name} (${state.opponentTeam.shortName})</span>
+  `;
+
+  document.getElementById('prematch-p1-title').innerText = `${state.userTeam.name} – Taktika & Sestava`;
+  document.getElementById('prematch-p1-title').style.color = state.userTeam.colors.primary;
+
+  document.getElementById('prematch-p2-title').innerText = `${state.opponentTeam.name} – Taktika & Sestava`;
+  document.getElementById('prematch-p2-title').style.color = state.opponentTeam.colors.primary;
+
+  const p1Card = document.getElementById('prematch-card-p1');
+  const p2Controls = document.getElementById('prematch-p2-controls');
+  const kickoffBtn = document.getElementById('btn-prematch-kickoff');
+
+  if (isOnlineDraft) {
+    p1Card.style.opacity = isGuest ? '0.65' : '1';
+    p2Controls.style.display = isGuest ? 'flex' : 'none';
+    document.getElementById('prematch-p2-hint').innerText = isGuest
+      ? 'Nastav svou taktiku a základní sestavu:'
+      : 'Sestava soupeře (nastavuje Manažer 2):';
+    kickoffBtn.disabled = isGuest;
+    kickoffBtn.style.opacity = isGuest ? '0.6' : '1';
+    kickoffBtn.innerText = isGuest ? 'Čekám na zahájení Hostem...' : '⚽ Zahájit zápas';
+  } else {
+    p1Card.style.opacity = '1';
+    p2Controls.style.display = isLocalDraft ? 'flex' : 'none';
+    document.getElementById('prematch-p2-hint').innerText = isLocalDraft
+      ? 'Manažer 2 – klikni na hráče pro úpravu sestavy:'
+      : 'Předpokládaná sestava soupeře:';
+    kickoffBtn.disabled = false;
+    kickoffBtn.style.opacity = '1';
+    kickoffBtn.innerText = '⚽ Zahájit zápas';
+  }
+
+  syncTacticButtonsUI();
+  renderPrematchRoom();
+  showScreen('screen-prematch');
+}
+
+function renderPrematchRoom() {
+  const isLocalDraft = state.mode === 'draft';
+  const isOnlineDraft = state.mode === 'online_draft';
+  const isGuest = isOnlineDraft && network.role === 'guest';
+  const roles = ['GK / 1', 'DEF / 2', 'DEF / 3', 'FWD / 4'];
+
+  const renderTeamBox = (containerId, teamObj, activeIndices, canEdit, selectedSlot, onSelectSlot, onSwapBench) => {
+    const el = document.getElementById(containerId);
+    el.innerHTML = '';
+
+    activeIndices.forEach((rosterIdx, slotIdx) => {
+      const p = teamObj.roster[rosterIdx];
+      const { general, attack, defense } = p.stats;
+      const isSel = canEdit && selectedSlot === slotIdx;
+      const div = document.createElement('div');
+      div.className = `roster-item starter ${isSel ? 'selected-slot' : ''}`;
+      div.style.cursor = canEdit ? 'pointer' : 'default';
+      div.innerHTML = `
+        <div>
+          <strong>[${roles[slotIdx]}] ${p.name}</strong>
+          <div style="font-size:11px; color:#aaa; margin-top:2px;">
+            ROZ ${general.decision} | SÍL ${general.strength} | STŘ ${attack.shootingAccuracy}/${attack.shootingPower} | PŘI ${attack.passingAccuracy} | OBR ${defense.defending} | CHY ${defense.goalkeeping}
+          </div>
+        </div>
+      `;
+      if (canEdit) {
+        div.addEventListener('click', () => onSelectSlot(isSel ? null : slotIdx));
+      }
+      el.appendChild(div);
+    });
+
+    teamObj.roster.forEach((p, rosterIdx) => {
+      if (activeIndices.includes(rosterIdx)) return;
+      const { general, attack, defense } = p.stats;
+      const div = document.createElement('div');
+      div.className = 'roster-item bench';
+      div.style.cursor = canEdit ? 'pointer' : 'default';
+      div.innerHTML = `
+        <div>
+          <span>[Lavička] ${p.name} ${canEdit ? '⇄' : ''}</span>
+          <div style="font-size:11px; color:#888; margin-top:2px;">
+            ROZ ${general.decision} | SÍL ${general.strength} | STŘ ${attack.shootingAccuracy}/${attack.shootingPower} | PŘI ${attack.passingAccuracy} | OBR ${defense.defending} | CHY ${defense.goalkeeping}
+          </div>
+        </div>
+      `;
+      if (canEdit) {
+        div.addEventListener('click', () => onSwapBench(rosterIdx));
+      }
+      el.appendChild(div);
+    });
+  };
+
+  renderTeamBox(
+    'prematch-squad-p1',
+    state.userTeam,
+    state.activeRosterIndices,
+    !isGuest,
+    preSelectedSlotP1,
+    (slot) => { preSelectedSlotP1 = slot; renderPrematchRoom(); },
+    (benchIdx) => {
+      const targetSlot = preSelectedSlotP1 !== null ? preSelectedSlotP1 : 0;
+      state.activeRosterIndices[targetSlot] = benchIdx;
+      preSelectedSlotP1 = null;
+      saveSeason();
+      renderPrematchRoom();
+    }
+  );
+
+  const canEditP2 = isLocalDraft || isGuest;
+  renderTeamBox(
+    'prematch-squad-p2',
+    state.opponentTeam,
+    state.blueActiveRosterIndices,
+    canEditP2,
+    preSelectedSlotP2,
+    (slot) => { preSelectedSlotP2 = slot; renderPrematchRoom(); },
+    (benchIdx) => {
+      const targetSlot = preSelectedSlotP2 !== null ? preSelectedSlotP2 : 0;
+      state.blueActiveRosterIndices[targetSlot] = benchIdx;
+      preSelectedSlotP2 = null;
+      if (isGuest) {
+        network.send('REMOTE_PRE_LINEUP', { indices: state.blueActiveRosterIndices });
+      }
+      renderPrematchRoom();
+    }
+  );
+}
+
+function launchMatchCommon(broadcast = true) {
+  const isLocalDraft = state.mode === 'draft';
+  const isOnlineDraft = state.mode === 'online_draft';
+
+  if (broadcast && isOnlineDraft && network.role === 'host') {
+    network.send('START_ONLINE_MATCH', {});
+  }
 
   document.getElementById('home-team-label').innerText = state.userTeam.shortName;
   document.getElementById('home-team-label').style.color = state.userTeam.colors.primary;
@@ -843,6 +1049,8 @@ function launchMatchCommon() {
     }
   }
 
+  syncTacticButtonsUI();
+
   state.score = { red: 0, blue: 0 };
   state.matchHalf = 1;
   state.elapsedTime = 0;
@@ -864,6 +1072,7 @@ function launchMatchCommon() {
   spawnPlayers();
   updateMatchUI();
 }
+
 
 function spawnPlayers() {
   players = [];
@@ -1169,12 +1378,12 @@ function stepSimulation() {
   ball.update(PHYSICS.BALL_FRICTION);
 
   for (let i = 0; i < players.length; i++) {
-    const col = resolveCollision(players[i], ball);
+    const col = resolveCollision(players[i], ball, PHYSICS.PLAYER_BALL_BOUNCE);
     if (col.collided) {
       stats.recordTouch(players[i], matchSeconds);
     }
     for (let j = i + 1; j < players.length; j++) {
-      resolveCollision(players[i], players[j]);
+      resolveCollision(players[i], players[j], PHYSICS.PLAYER_PLAYER_BOUNCE);
     }
   }
 
@@ -1498,6 +1707,67 @@ function setupEventListeners() {
 
   document.getElementById('overlay-btn').addEventListener('click', () => {
     proceedOverlayAction(true);
+  });
+    document.getElementById('btn-prematch-back').addEventListener('click', () => {
+    if (state.mode === 'league') {
+      renderLeagueHub();
+      showScreen('screen-league');
+    } else {
+      renderDraftScreen();
+      showScreen('screen-draft');
+    }
+  });
+
+  document.getElementById('btn-prematch-kickoff').addEventListener('click', () => {
+    launchMatchCommon(true);
+  });
+
+  document.querySelectorAll('.pre-form-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const team = btn.dataset.team || 'red';
+      if (state.mode === 'online_draft' && network.role === 'host' && team === 'blue') return;
+      if (state.mode === 'online_draft' && network.role === 'guest' && team === 'red') return;
+
+      const settings = team === 'red' ? state.redSettings : state.blueSettings;
+      settings.formation = btn.dataset.form;
+      syncTacticButtonsUI();
+
+      if (state.mode === 'online_draft' && network.role === 'guest' && team === 'blue') {
+        network.send('REMOTE_TACTIC', { settingType: 'formation', value: settings.formation });
+      }
+    });
+  });
+
+  document.querySelectorAll('.pre-tactic-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const team = btn.dataset.team || 'red';
+      if (state.mode === 'online_draft' && network.role === 'host' && team === 'blue') return;
+      if (state.mode === 'online_draft' && network.role === 'guest' && team === 'red') return;
+
+      const settings = team === 'red' ? state.redSettings : state.blueSettings;
+      settings.tactic = btn.dataset.tactic;
+      syncTacticButtonsUI();
+
+      if (state.mode === 'online_draft' && network.role === 'guest' && team === 'blue') {
+        network.send('REMOTE_TACTIC', { settingType: 'tactic', value: settings.tactic });
+      }
+    });
+  });
+
+  document.querySelectorAll('.pre-style-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const team = btn.dataset.team || 'red';
+      if (state.mode === 'online_draft' && network.role === 'host' && team === 'blue') return;
+      if (state.mode === 'online_draft' && network.role === 'guest' && team === 'red') return;
+
+      const settings = team === 'red' ? state.redSettings : state.blueSettings;
+      settings.playStyle = btn.dataset.style;
+      syncTacticButtonsUI();
+
+      if (state.mode === 'online_draft' && network.role === 'guest' && team === 'blue') {
+        network.send('REMOTE_TACTIC', { settingType: 'playStyle', value: settings.playStyle });
+      }
+    });
   });
 }
 

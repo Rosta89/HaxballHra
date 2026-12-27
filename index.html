@@ -198,7 +198,83 @@
       </div>
     </div>
   </section>
+<!-- 2B. OBRAZOVKA: PŘEDZÁPASOVÁ TAKTICKÁ KABINA -->
+  <section id="screen-prematch" class="screen">
+    <div class="league-header">
+      <div>
+        <h2>📋 Předzápasová taktická příprava</h2>
+        <div id="prematch-teams-banner" style="font-size:16px; font-weight:bold; margin-top:4px;">Tým 1 vs Tým 2</div>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button id="btn-prematch-back" class="secondary-btn">Zpět</button>
+        <button id="btn-prematch-kickoff" class="primary-btn" style="background:#2e8b57; font-size:16px; padding:12px 24px;">
+          ⚽ Zahájit zápas
+        </button>
+      </div>
+    </div>
 
+    <div class="league-grid" id="prematch-grid">
+      <!-- Panel Manažer 1 (Červený) -->
+      <div class="card" id="prematch-card-p1">
+        <h3 id="prematch-p1-title" style="color:#e56e56;">Taktika & Sestava – Tým 1</h3>
+
+        <div class="team-edit-box" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="control-group">
+            <span>Formace:</span>
+            <button class="pre-form-btn active" data-team="red" data-form="1-2-1">1-2-1</button>
+            <button class="pre-form-btn" data-team="red" data-form="2-1-1">2-1-1</button>
+            <button class="pre-form-btn" data-team="red" data-form="2-2">2-2 (Bez GK)</button>
+          </div>
+
+          <div class="control-group">
+            <span>Mentalita:</span>
+            <button class="pre-tactic-btn" data-team="red" data-tactic="defensive">Beton</button>
+            <button class="pre-tactic-btn active" data-team="red" data-tactic="balanced">Vyvážená</button>
+            <button class="pre-tactic-btn" data-team="red" data-tactic="attacking">Útok</button>
+          </div>
+
+          <div class="control-group">
+            <span>Styl hry:</span>
+            <button class="pre-style-btn active" data-team="red" data-style="tiki-taka">Kombinace</button>
+            <button class="pre-style-btn" data-team="red" data-style="direct">Střelba</button>
+          </div>
+        </div>
+
+        <p class="hint-text">Klikni na hráče v základu a poté na hráče z lavičky, pokud je chceš před výkopem prohodit:</p>
+        <div id="prematch-squad-p1"></div>
+      </div>
+
+      <!-- Panel Manažer 2 (Modrý – v lize ukazuje info o soupeři, v draftu umožňuje P2 nastavit taktiku) -->
+      <div class="card" id="prematch-card-p2">
+        <h3 id="prematch-p2-title" style="color:#5689e5;">Soupeř</h3>
+
+        <div id="prematch-p2-controls" class="team-edit-box" style="display:none; flex-direction:column; gap:10px;">
+          <div class="control-group">
+            <span>Formace:</span>
+            <button class="pre-form-btn active" data-team="blue" data-form="1-2-1">1-2-1</button>
+            <button class="pre-form-btn" data-team="blue" data-form="2-1-1">2-1-1</button>
+            <button class="pre-form-btn" data-team="blue" data-form="2-2">2-2 (Bez GK)</button>
+          </div>
+
+          <div class="control-group">
+            <span>Mentalita:</span>
+            <button class="pre-tactic-btn" data-team="blue" data-tactic="defensive">Beton</button>
+            <button class="pre-tactic-btn active" data-team="blue" data-tactic="balanced">Vyvážená</button>
+            <button class="pre-tactic-btn" data-team="blue" data-tactic="attacking">Útok</button>
+          </div>
+
+          <div class="control-group">
+            <span>Styl hry:</span>
+            <button class="pre-style-btn active" data-team="blue" data-style="tiki-taka">Kombinace</button>
+            <button class="pre-style-btn" data-team="blue" data-style="direct">Střelba</button>
+          </div>
+        </div>
+
+        <p id="prematch-p2-hint" class="hint-text">Sestava soupeře:</p>
+        <div id="prematch-squad-p2"></div>
+      </div>
+    </div>
+  </section>
   <!-- 3. OBRAZOVKA: ŽIVÝ ZÁPAS -->
   <section id="screen-match" class="screen">
     <div id="top-bar">
@@ -276,7 +352,7 @@
         </div>
       </aside>
 
-      <canvas id="pitch" width="840" height="440"></canvas>
+      <canvas id="pitch" width="960" height="480"></canvas></canvas>
     </div>
 
     <!-- Ovládání Manažera 1 (Červený) -->
@@ -287,7 +363,6 @@
         <button class="form-btn active" data-team="red" data-form="1-2-1">1-2-1</button>
         <button class="form-btn" data-team="red" data-form="2-1-1">2-1-1</button>
         <button class="form-btn" data-team="red" data-form="2-2">2-2 (Bez GK)</button>
-        <button class="form-btn" data-team="red" data-form="1-2-2">1-2-2</button>
       </div>
 
       <div class="control-group">
@@ -312,7 +387,6 @@
         <button class="form-btn active" data-team="blue" data-form="1-2-1">1-2-1</button>
         <button class="form-btn" data-team="blue" data-form="2-1-1">2-1-1</button>
         <button class="form-btn" data-team="blue" data-form="2-2">2-2 (Bez GK)</button>
-        <button class="form-btn" data-team="blue" data-form="1-2-2">1-2-2</button>
       </div>
 
       <div class="control-group">
