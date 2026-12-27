@@ -161,7 +161,7 @@ export class Player extends Disc {
       x: targetX,
       y: targetY,
       targetMate,
-      force: 6.4,
+      force: 4.2,
       shouldKick: true
     };
   }
@@ -224,12 +224,12 @@ export class Player extends Disc {
         type: 'clear',
         x: clearTargetX,
         y: safeCornerY,
-        force: 8.2,
+        force: 5.4,
         shouldKick: true
       };
     }
 
-    const shootPower = 7.4 + (attack.shootingPower / 100) * 2.4;
+    const shootPower = 4.6 + (attack.shootingPower / 100) * 2.4;
     const passSkillBonus = ((attack.passingAccuracy + general.decision) / 2 - 75) * 0.8;
 
     let shootScore = 0;
@@ -277,7 +277,7 @@ export class Player extends Disc {
             x: leadX,
             y: leadY,
             targetMate: mate,
-            force: Math.min(8.4, Math.max(5.4, distToMate * 0.023))
+            force: Math.min(5.4, Math.max(3.6, distToMate * 0.023))
           };
         }
       }
@@ -304,7 +304,7 @@ export class Player extends Disc {
               finalX: leadX,
               finalY: leadY,
               targetMate: mate,
-              force: Math.min(9.4, Math.max(6.2, wallBounce.totalDist * 0.025))
+              force: Math.min(5.8, Math.max(4.0, wallBounce.totalDist * 0.025))
             };
           }
         }
@@ -336,7 +336,7 @@ export class Player extends Disc {
     const oppNearBottom = opponents.filter(o => Math.hypot(o.x - cornerX, o.y - bottomCornerY) < 120).length;
     const safeCornerY = oppNearTop <= oppNearBottom ? topCornerY : bottomCornerY;
 
-    return { type: 'clear', x: cornerX, y: safeCornerY, force: 7.8, shouldKick: true };
+    return { type: 'clear', x: cornerX, y: safeCornerY, force: 5.2, shouldKick: true };
   }
 
   calculateOffBallPosition(ball, teammates, opponents, teamSettings, kickoffTeam = null) {

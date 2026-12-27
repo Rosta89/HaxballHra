@@ -1,3 +1,4 @@
+export const GAME_VERSION = '1.1.1';
 export const PITCH = {
   WIDTH: 960,
   HEIGHT: 480,

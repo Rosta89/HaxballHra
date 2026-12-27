@@ -1,4 +1,4 @@
-import { PITCH, PHYSICS, MATCH, FORMATIONS } from './config.js';
+import { PITCH, PHYSICS, MATCH, FORMATIONS, GAME_VERSION } from './config.js';
 import { TEAMS } from './teams.js';
 import { Disc, resolveCollision, checkBoundaries } from './physics.js';
 import { Player } from './player.js';
@@ -1781,5 +1781,6 @@ if (loadSavedSeason()) {
   setupEventListeners();
   showScreen('screen-select');
 }
-
+const versionEl = document.getElementById('app-version');
+if (versionEl) versionEl.innerText = `v${GAME_VERSION}`;
 requestAnimationFrame(gameLoop);
